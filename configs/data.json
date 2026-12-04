@@ -1,0 +1,95 @@
+{
+  "schema_version": "1.0",
+  "paths": {
+    "images_dir": "images",
+    "state_dir": "data/state",
+    "checkpoints_dir": "data/checkpoints",
+    "work_dir": "data/work",
+    "debug_dir": "data/debug",
+    "final_dataset_dir": "ESpaDa-Ego-Dataset"
+  },
+  "artifacts": {
+    "image_tagging": {
+      "output_filename": "image_tags.json"
+    },
+    "image_grounding": {
+      "output_filename": "bboxing.json"
+    },
+    "segmentation": {
+      "point_clouds_directory": "point_clouds",
+      "object_point_cloud_prefix": "object_",
+      "object_point_cloud_suffix": ".ply",
+      "segmentation_filename": "segmentation.json",
+      "pointing_filename": "pointing.json",
+      "intrinsics_filename": "intrinsics.json",
+      "bboxes_3d_filename": "bboxes_3d.json",
+      "coordinate_system_filename": "coord_sys.json",
+      "gravity_filename": "gravity_vec.npy",
+      "scene_input_filename": "scene_input.json"
+    },
+    "region_captioning": {
+      "object_attributes_filename": "object_attributes.json",
+      "region_captions_filename": "region_captions.json"
+    },
+    "scene_geometry": {
+      "output_filename": "scene_geometry.json"
+    },
+    "vlm_inference": {
+      "output_layout": {
+        "general_captioning": {
+          "filename": "captioning.json"
+        },
+        "general_vqa": {
+          "directory": "general_vqa",
+          "file_prefix": "general_vqa"
+        },
+        "robotics_related_vqa": {
+          "directory": "robotics_related_vqa",
+          "file_prefix": "robotics_related_vqa"
+        },
+        "spatial_reasoning_qa": {
+          "directory": "spatial_reasoning_qa",
+          "file_prefix": "spatial_reasoning_qa"
+        },
+        "combined_pointing_spatial_reasoning_qa": {
+          "directory": "combined_pointing_spatial_reasoning_qa",
+          "file_prefix": "combined_pointing_spatial_reasoning_qa"
+        }
+      }
+    },
+    "vlm_judge": {
+      "output_filename": "corrections.json"
+    },
+    "validation": {
+      "output_filename": "records.json"
+    }
+  },
+  "storage": {
+    "shard_size": 1000
+  },
+  "final_dataset": {
+    "scene_prefix": "image_",
+    "scene_index_width": 6,
+    "bboxing_filename": "bboxing.json",
+    "pointing_filename": "pointing.json",
+    "general_captioning_filename": "general_captioning.json",
+    "qa": {
+      "general_vqa": {
+        "directory": "general_vqa",
+        "file_prefix": "general_vqa_"
+      },
+      "robotics_related_vqa": {
+        "directory": "robotics_related_vqa",
+        "file_prefix": "robotics_related_vqa_"
+      },
+      "spatial_reasoning": {
+        "directory": "spatial_reasoning_qa",
+        "file_prefix": "spatial_reasoning_qa_"
+      },
+      "combined_pointing_spatial": {
+        "directory": "combined_pointing_plus_spatial_reasoning_qa",
+        "file_prefix": "combined_pointing_plus_spatial_reasoning_qa_"
+      }
+    }
+  }
+}

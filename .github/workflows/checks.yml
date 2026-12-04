@@ -1,0 +1,52 @@
+name: CPU checks
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  dry-run:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - name: Check annotation CLI and shell scripts
+        run: |
+          PYTHONPATH=src python -B -S -m espada_pipeline run --dry-run
+          bash build_env.sh --help
+          for script in build_env.sh scripts/setup/*.sh transfer/*.sh docker/*.sh; do
+            bash -n "$script"
+          done
+
+      - name: Validate container recipe
+        run: docker buildx build --check --platform linux/amd64 .
+
+      - name: Check public Docker build context
+        run: |
+          mkdir -p transfer/smol_transfer/checks
+          touch transfer/smol_transfer/checks/executed.ipynb transfer/local.ipynb environments/docker.env
+          printf 'FROM scratch\nCOPY . /\n' | docker buildx build -f - --output "type=local,dest=$RUNNER_TEMP/espada-context" .
+          cd "$RUNNER_TEMP/espada-context"
+          test -f src/espada_pipeline/cli/app.py
+          test -f transfer/01_smolvlm_sft_eval.ipynb
+          test ! -e transfer/smol_transfer/checks/executed.ipynb
+          test ! -e transfer/local.ipynb
+          test ! -e environments/docker.env
+
+  integration:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install CPU test dependencies
+        run: |
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu 'torch==2.6.0'
+          python -m pip install 'datasets>=4,<5' 'numpy==1.26.4' 'pandas==2.3.3' 'pyarrow==22.0.0' 'opencv-python-headless==4.11.0.86' 'Pillow>=11' nbformat
+      - name: Test exports, notebook configuration and pipeline state
+        env:
+          PYTHONPATH: src
+          HF_HUB_OFFLINE: '1'
+        run: python -m unittest discover -s tests -v

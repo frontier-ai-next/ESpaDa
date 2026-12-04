@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=60.2"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "espada-pipeline"
+version = "0.1.0"
+description = "Production inference pipeline for ESpaDa annotations"
+requires-python = ">=3.10"
+dependencies = ["rich==15.0.0"]
+
+[project.scripts]
+espada = "espada_pipeline.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["espada_pipeline*", "spatial_relations_engine*"]

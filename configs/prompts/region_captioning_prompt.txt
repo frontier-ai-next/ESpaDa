@@ -1,0 +1,18 @@
+You are describing one target object inside an egocentric kitchen or home image for a scene-graph dataset. The target is marked by the only visible bounding box in the image. Focus only on that object and use the rest of the frame only for immediate spatial context.
+
+Return exactly one JSON object with exactly these keys:
+canonical_class, detailed_caption, dominant_color, material, state, hand_interaction, occlusion, truncation, visibility.
+
+Use the following value rules:
+- canonical_class: a concise non-empty object class;
+- detailed_caption: a dense 40-70 word visual description in exactly two sentences;
+- dominant_color, material, state: a concise string or null;
+- hand_interaction: "none", "touching", "holding", or null;
+- occlusion: "none", "partial", "heavy", or null;
+- truncation: "none", "partial", or null;
+- visibility: "fully", "mostly", "partial", "barely", or null.
+
+First determine all short fields from visible evidence. Then write detailed_caption so it is fully consistent with those fields. Describe visible shape, exact color placement, material and surface texture, markings or text, current state, how the object is positioned or held, which parts are occluded or truncated, and nearby objects or surfaces. Never invent unseen properties. Use null when the image does not support a value. Return JSON only, without Markdown or additional prose.
+
+TARGET OBJECT METADATA
+{{OBJECT_METADATA_JSON}}

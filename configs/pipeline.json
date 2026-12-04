@@ -1,0 +1,222 @@
+{
+  "schema_version": "1.0",
+  "image_tagging": {
+    "ram_image_size": 384,
+    "ram_vit": "swin_l"
+  },
+  "image_grounding": {
+    "yolo_world_config": "configs/pretrain/yolo_world_v2_x_vlpan_bn_2e-3_100e_4x8gpus_obj365v1_goldg_train_1280ft_lvis_minival.py",
+    "clip_model_id": "openai/clip-vit-base-patch32",
+    "raw_score_threshold": 0.1,
+    "max_raw_detections": 100,
+    "tag_filter_profile": "spatial",
+    "box_score_threshold": 0.25,
+    "box_nms_iou": 0.5,
+    "box_min_area_fraction": 0.0008,
+    "box_max_area_fraction": 0.35,
+    "box_max_aspect_ratio": 12.0,
+    "max_candidates_per_image": 12
+  },
+  "segmentation": {
+    "sam2_model_id": "facebook/sam2.1-hiera-large",
+    "depth_model_id": "depth-anything/DA3NESTED-GIANT-LARGE-1.1",
+    "perspective_fields_model_id": "Paramnet-360Cities-edina-uncentered",
+    "sam2_use_amp": true,
+    "depth_use_amp": false,
+    "perspective_fields_use_amp": true,
+    "depth_process_resolution": 504,
+    "depth_process_resolution_method": "upper_bound_resize",
+    "point_mask_padding": 8,
+    "object_filtering": {
+      "max_objects": 6,
+      "max_objects_per_class": 4,
+      "subtract_nested_masks": true,
+      "subtract_same_class_only": true,
+      "mask_containment_threshold": 0.5,
+      "mask_min_intersection_pixels": 25,
+      "mask_parent_min_area_ratio": 1.05,
+      "min_residual_mask_retention": 0.35,
+      "min_mask_pixels": 24,
+      "min_largest_mask_component_ratio": 0.4,
+      "statistical_neighbors": 10,
+      "statistical_std_ratio": 1.2,
+      "adaptive_voxel_min_m": 0.01,
+      "adaptive_voxel_scale_divisor": 40.0,
+      "dbscan_eps_scale_divisor": 3.6,
+      "dbscan_eps_min_m": 0.02,
+      "dbscan_eps_max_m": 0.2,
+      "dbscan_min_points": 10,
+      "min_valid_depth_points": 10,
+      "min_final_points": 10,
+      "min_largest_cluster_ratio": 0.8,
+      "min_volume_ratio_after_dbscan": 0.2,
+      "quality_weight_detection": 0.4,
+      "quality_weight_depth_confidence": 0.25,
+      "quality_weight_segmentation": 0.25,
+      "quality_weight_source_retention": 0.075,
+      "quality_weight_point_support": 0.025,
+      "final_point_support_cap": 200
+    }
+  },
+  "region_captioning": {
+    "temperature": 0.0,
+    "request_timeout_seconds": 180.0,
+    "max_attempts": 3,
+    "retry_backoff_seconds": 2.0,
+    "max_tokens": 2048,
+    "annotated_image_jpeg_quality": 92,
+    "prompt_path": "configs/prompts/region_captioning_prompt.txt"
+  },
+  "scene_geometry": {
+    "top_k": 5,
+    "min_strength": 0.0,
+    "max_relations_per_pair": 5,
+    "engine": {
+      "min_extent": 0.0001,
+      "min_points": 20,
+      "direction_ambiguity_ratio": 0.1,
+      "direction_axis_overlap_max": 0.65,
+      "direction_min_orthogonal_overlap": 0.1,
+      "direction_dominance_ratio": 1.25,
+      "direction_full_separation_ratio": 1.5,
+      "direction_ambiguity_ratio_right": 0.2,
+      "direction_axis_overlap_max_right": 0.65,
+      "direction_min_orthogonal_overlap_right": 0.0,
+      "direction_ambiguity_ratio_above": 0.2,
+      "direction_axis_overlap_max_above": 0.65,
+      "direction_min_orthogonal_overlap_above": 0.0,
+      "direction_ambiguity_ratio_behind": 0.2,
+      "direction_axis_overlap_max_behind": 0.65,
+      "direction_min_orthogonal_overlap_behind": 0.1,
+      "touch_threshold": 0.01,
+      "near_threshold": 0.2,
+      "near_size_ratio": 0.5,
+      "far_threshold": 1.5,
+      "proximity_ambiguity_ratio": 0.15,
+      "footprint_threshold": 0.8,
+      "contact_z_threshold": 0.04,
+      "inside_ratio": 0.9,
+      "partial_ratio": 0.35,
+      "occ_overlap_threshold": 0.15,
+      "occ_depth_margin": 0.05,
+      "occ_strength_cap": 0.75,
+      "size_margin": 0.15,
+      "size_strong_ratio": 2.0,
+      "canonical_tolerance_deg": 2.0,
+      "tiers": {
+        "on": 4,
+        "supports": 4,
+        "inside": 4,
+        "contains": 4,
+        "partially_inside": 4,
+        "touching": 4,
+        "left_of": 3,
+        "right_of": 3,
+        "above": 3,
+        "below": 3,
+        "in_front_of": 3,
+        "behind": 3,
+        "occludes": 3,
+        "occluded_by": 3,
+        "near": 2,
+        "far": 2,
+        "larger_than": 1,
+        "smaller_than": 1,
+        "taller_than": 1,
+        "shorter_than": 1
+      }
+    }
+  },
+  "vlm_inference": {
+    "temperature": 0.0,
+    "request_timeout_seconds": 120.0,
+    "max_attempts": 3,
+    "retry_backoff_seconds": 2.0,
+    "response_validation_attempts": 3,
+    "min_object_count": 2,
+    "annotated_image_jpeg_quality": 90,
+    "prompt_paths": {
+      "system": "configs/prompts/system_prompt.txt",
+      "general_captioning": "configs/prompts/general_captioning_prompt.txt",
+      "general_vqa": "configs/prompts/general_vqa_prompt.txt",
+      "robotics_related_vqa": "configs/prompts/robotics_related_vqa_prompt.txt",
+      "spatial_reasoning_qa": "configs/prompts/spatial_reasoning_qa_prompt.txt",
+      "combined_pointing_spatial_reasoning_qa": "configs/prompts/combined_pointing_plus_spatial_reasoning_prompt.txt"
+    },
+    "max_tokens": 6144
+  },
+  "vlm_judge": {
+    "temperature": 0.0,
+    "request_timeout_seconds": 120.0,
+    "max_attempts": 3,
+    "retry_backoff_seconds": 2.0,
+    "annotated_image_jpeg_quality": 90,
+    "qa_count": 5,
+    "prompt_path": "configs/prompts/vlm_judge_prompt.txt",
+    "max_tokens": 8192
+  },
+  "execution": {
+    "device": "auto",
+    "devices": "auto",
+    "torch_num_threads": 8,
+    "torch_num_interop_threads": 1,
+    "thread_pool_workers": 128,
+    "gpu_worker_queue_capacity": 8,
+    "gpu_worker_timeout_seconds": 3600.0,
+    "max_in_flight_samples": 96,
+    "vlm_max_concurrency": 16,
+    "vlm_load_balancing": {
+      "cooldown_seconds": 10.0,
+      "max_recovery_attempts": 3,
+      "unavailable_wait_timeout_seconds": 120.0
+    },
+    "attribute_object_concurrency": 8,
+    "stage_defaults": {
+      "queue_capacity": 32,
+      "worker_concurrency": 1,
+      "batch_size": 1,
+      "max_batch_wait_seconds": 0.05,
+      "retry_limit": 1
+    },
+    "stages": {
+      "tagging": {
+        "batch_size": 4
+      },
+      "grounding": {
+        "batch_size": 4
+      },
+      "segmentation": {
+        "batch_size": 4
+      },
+      "attributes": {
+        "worker_concurrency": 6,
+        "batch_size": 1
+      },
+      "geometry": {},
+      "general_robotics_vqa": {
+        "worker_concurrency": 12,
+        "batch_size": 1
+      },
+      "spatial_combined_vqa": {
+        "worker_concurrency": 18,
+        "batch_size": 1
+      },
+      "general_captioning": {
+        "worker_concurrency": 6,
+        "batch_size": 1
+      },
+      "judge": {
+        "worker_concurrency": 24,
+        "batch_size": 1
+      },
+      "validation": {
+        "worker_concurrency": 2,
+        "batch_size": 8
+      },
+      "commit": {
+        "worker_concurrency": 2,
+        "batch_size": 8
+      }
+    }
+  }
+}

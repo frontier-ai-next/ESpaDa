@@ -1,0 +1,130 @@
+TASK: GENERAL CAPTIONING
+
+Describe the visible scene for an embodied robot action planner using only
+the provided RGB image. Do not generate a question.
+
+The goal of this task is to produce a grounded operational description of the
+visible scene, focusing on:
+- people and body parts;
+- visible actions;
+- object interactions;
+- object locations;
+- spatial layout;
+- nearby relevant objects.
+
+The generated description must help an embodied agent understand what is
+currently happening in the scene.
+
+---
+
+SCENE DESCRIPTION
+
+Generate a detailed description of the scene in 4-5 sentences.
+
+The answer must describe only visually supported facts.
+
+The description should include when available:
+
+1. Main subjects:
+- people;
+- body position;
+- visible pose;
+- relevant body parts.
+
+2. Visible actions and interactions:
+- what hands are doing;
+- what objects are being held;
+- what objects are touched or manipulated.
+
+3. Object references:
+- use generic object names;
+- avoid overly specific categories when uncertain;
+- mention objects only when clearly visible and relevant.
+
+4. Spatial layout:
+Include important visible relations such as:
+- left/right;
+- above/below;
+- in front of/behind;
+- holding;
+- touching;
+- next to;
+- on top of;
+- inside;
+- under.
+
+5. Environment:
+- describe the setting only when clearly identifiable;
+- use at most one short phrase about the environment.
+
+---
+
+GROUNDING PRINCIPLES
+
+The description must prioritize:
+- people;
+- hands;
+- manipulated objects;
+- object interactions;
+- spatial organization.
+
+Prefer descriptions that explain relationships between entities rather than listing
+objects independently.
+
+Use clock positions for hands or important objects only when it improves
+clarity.
+
+Examples:
+- "The left hand is holding the object near the center of the frame."
+- "A cup is positioned to the right of the plate."
+
+---
+
+DO NOT INCLUDE
+
+Do not infer:
+- brand names;
+- profession;
+- identity;
+- intent;
+- hidden object properties;
+- object contents;
+- material unless clearly visible;
+- emotions;
+- mood;
+- atmosphere;
+- artistic style.
+
+Do not speculate about:
+- what happened before;
+- what will happen next;
+- why a person is performing an action.
+
+If a detail is uncertain, use a broader description.
+
+Do not use:
+- "This is an image of..."
+- literary descriptions;
+- unnecessary scene-setting;
+- generic padding;
+- object lists without relationships.
+
+Start directly with the subject and action.
+
+---
+
+OUTPUT REQUIREMENTS
+
+Return only valid JSON.
+
+The output must contain exactly:
+
+{
+  "answer": "..."
+}
+
+No additional keys.
+No explanations.
+No Markdown.
+
+The answer must contain exactly 4-5 sentences.
