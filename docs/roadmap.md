@@ -10,7 +10,7 @@ checkout was empty. Work is isolated in a separate worktree from the clean clone
 | B3 Query engine | Unit checks cover stale facts, ambiguity and ID/order invariance. Execute checked operators against snapshots and render answers from the execution result. |
 | B4 Task recipes | Real CPU run produced 12 examples and two refusals; resume and review re-export verified. Resolve requested outputs to the existing runner's stages and exercise a 2D plan. |
 | B5 Action grounding | Real image placement overlay verified; part model acceptance tracked in the action guide. Ground a visible part and export visual placement regions and overlays. |
-| B6 Video | Process a continuous clip and produce evidence-linked temporal training examples. |
+| B6 Video | Verified recorded OpenCV footage: 90 frames, 111 local tracks and 30 temporal examples. Process a continuous clip and produce evidence-linked temporal training examples. |
 | B7 Dataset builder | Select two datasets from the same saved documents and exercise the training loader. |
 
 ## Baseline findings

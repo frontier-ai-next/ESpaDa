@@ -68,6 +68,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     register_scene(subparsers)
     register_action(subparsers)
+    from .video_cli import add_video_parser
+
+    add_video_parser(subparsers)
     query = subparsers.add_parser('query', help='execute queries against a saved scene')
     query.add_argument('snapshot', type=Path)
     query.add_argument('queries', type=Path)
