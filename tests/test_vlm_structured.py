@@ -159,7 +159,13 @@ class StructuredVqaTests(unittest.TestCase):
         ), expected)
         first, retry = client.complete.call_args_list
         self.assertIn('shorter response', retry.args[1])
-        self.assertEqual(first.kwargs['response_schema'], retry.kwargs['response_schema'])
+        for family in group.task_names:
+            initial = first.kwargs['response_schema']['properties'][family]
+            shortened = retry.kwargs['response_schema']['properties'][family]
+            self.assertEqual(initial["maxItems"], 5)
+            self.assertEqual(shortened["maxItems"], 2)
+            self.assertEqual(shortened["items"]["properties"]["q"]["maxLength"], 240)
+            self.assertEqual(initial["items"]["required"], shortened["items"]["required"])
 
     def test_failed_focused_review_keeps_the_other_items(self):
         client = Mock()

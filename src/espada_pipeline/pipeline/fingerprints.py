@@ -28,6 +28,8 @@ _STAGE_ALGORITHM_VERSIONS = {
     "segmentation": 2,
     "attributes": 2,
     "geometry": 2,
+    "general_robotics_vqa": 2,
+    "spatial_combined_vqa": 2,
 }
 _CHECKPOINTS = {
     "tagging": ("RAM",),

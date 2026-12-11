@@ -19,15 +19,18 @@ def object_schema(
     }
 
 
-def compact_qa(response_ids: set[str], fact_paths: set[str]) -> dict[str, object]:
+def compact_qa(
+    response_ids: set[str], fact_paths: set[str], *, max_text_length: int | None = None,
+) -> dict[str, object]:
     """Constrains provenance fields to the supplied scene's references."""
 
+    text = TEXT if max_text_length is None else {**TEXT, "maxLength": max_text_length}
     return object_schema({
-        "q": TEXT,
-        "a": TEXT,
+        "q": text,
+        "a": text,
         "choices": {"anyOf": [
-            {"type": "array", "items": TEXT, "maxItems": 0},
-            {"type": "array", "items": TEXT, "minItems": 4, "maxItems": 4},
+            {"type": "array", "items": text, "maxItems": 0},
+            {"type": "array", "items": text, "minItems": 4, "maxItems": 4},
         ]},
         "ids": _reference_array(response_ids),
         "facts": _reference_array(fact_paths),
@@ -41,7 +44,7 @@ def _reference_array(values: set[str]) -> dict[str, object]:
     }
 
 
-def qa_family(item: dict[str, object]) -> dict[str, object]:
+def qa_family(item: dict[str, object], *, max_items: int = 5) -> dict[str, object]:
     """Allows omissions when the scene cannot support every requested slot."""
 
-    return {"type": "array", "items": item, "maxItems": 5}
+    return {"type": "array", "items": item, "maxItems": max_items}

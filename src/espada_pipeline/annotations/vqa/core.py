@@ -452,9 +452,11 @@ def generate_vqa_group_annotation(
     if max_validation_attempts <= 0:
         raise ValueError("maximum validation attempts must be positive")
     base_user_prompt = render_vqa_group_prompt(prompts, group, metadata)
+    references = _qa_references(metadata)
     response_schema = object_schema(dict.fromkeys(
-        group.task_names, qa_family(compact_qa(*_qa_references(metadata))),
+        group.task_names, qa_family(compact_qa(*references)),
     ))
+    max_items = 5
     user_prompt = base_user_prompt
     for attempt in range(1, max_validation_attempts + 1):
         raw_response = ""
@@ -497,6 +499,13 @@ def generate_vqa_group_annotation(
                 raw_response,
                 metadata,
             )
+            if isinstance(error, VlmOutputTruncated) and client.config.structured_output:
+                max_items = 2 if max_items > 2 else 1
+                item = compact_qa(*references, max_text_length=240)
+                response_schema = object_schema(dict.fromkeys(
+                    group.task_names, qa_family(item, max_items=max_items),
+                ))
+                user_prompt += f"\nKeep at most {max_items} brief questions per family, or return an empty array."
     raise RuntimeError("VQA group validation loop ended unexpectedly")
 
 
