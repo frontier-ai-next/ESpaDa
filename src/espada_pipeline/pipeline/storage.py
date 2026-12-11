@@ -8,12 +8,13 @@ from pathlib import Path
 import shutil
 import tempfile
 
-from ..dataset.io import json_compatible
-
-
-def atomic_write_json(path: Path, value: object) -> None:
+def atomic_write_json(path: Path, value: object, *, normalize: bool = True) -> None:
     """Atomically replaces one UTF-8 JSON artifact."""
 
+    if normalize:
+        from ..dataset.io import json_compatible
+
+        value = json_compatible(value)
     path.parent.mkdir(parents=True, exist_ok=True)
     file_descriptor, temporary_name = tempfile.mkstemp(
         prefix=f".{path.name}.",
@@ -24,7 +25,7 @@ def atomic_write_json(path: Path, value: object) -> None:
     try:
         with os.fdopen(file_descriptor, "w", encoding="utf-8") as target:
             json.dump(
-                json_compatible(value),
+                value,
                 target,
                 ensure_ascii=False,
                 indent=2,

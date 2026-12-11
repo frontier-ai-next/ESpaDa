@@ -29,9 +29,11 @@ def main(arguments: list[str] | None = None) -> int:
 
     parser = build_parser()
     options = parser.parse_args(arguments)
-    if options.command != "run":
-        parser.error(f"unsupported command: {options.command}")
     try:
+        if options.command == 'scene':
+            from .scene_cli import run_scene
+
+            return run_scene(options)
         return _run_command(options)
     except (
         KeyError,

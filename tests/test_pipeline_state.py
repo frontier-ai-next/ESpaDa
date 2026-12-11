@@ -126,10 +126,9 @@ class SegmentationCheckpointTest(unittest.TestCase):
 
 
 class CheckpointLifecycleTest(unittest.TestCase):
-    """Verifies files are reclaimed only after their final consumer commits."""
+    """Verifies retention keeps or compacts full-profile checkpoints."""
 
-    def test_reclaims_each_checkpoint_generation(self) -> None:
-        """Retains only the payload needed by the next unfinished stage."""
+    def test_compacts_only_after_snapshot_publish_when_configured(self) -> None:
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -140,25 +139,23 @@ class CheckpointLifecycleTest(unittest.TestCase):
 
             handler.stage_committed("grounding", sample)
 
-            self.assertFalse((scene_dir / "image_tags.json").exists())
+            self.assertTrue((scene_dir / "image_tags.json").exists())
             self.assertTrue((scene_dir / "bboxing.json").is_file())
 
             handler.stage_committed("geometry", sample)
 
-            self.assertFalse((scene_dir / "point_clouds").exists())
-            self.assertFalse((scene_dir / "gravity_vec.npy").exists())
+            self.assertTrue((scene_dir / "point_clouds").exists())
+            self.assertTrue((scene_dir / "gravity_vec.npy").exists())
             self.assertTrue((scene_dir / "segmentation.json").is_file())
             self.assertTrue((scene_dir / "scene_geometry.json").is_file())
 
             handler.stage_committed("validation", sample)
 
-            self.assertEqual(
-                [path.name for path in scene_dir.iterdir()],
-                ["records.json"],
-            )
-
-            handler.stage_committed("commit", sample)
-
+            self.assertTrue((scene_dir / 'records.json').is_file())
+            handler.stage_committed('commit', sample)
+            self.assertTrue(scene_dir.exists())
+            handler.data_config['storage']['checkpoint_retention'] = 'compact'
+            handler.stage_committed('commit', sample)
             self.assertFalse(scene_dir.exists())
 
 

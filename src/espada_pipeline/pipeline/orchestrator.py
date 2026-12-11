@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import logging
 import time
 
@@ -151,13 +151,14 @@ class AsyncDagRunner:
         scheduled: set[tuple[str, str]] = set()
         rejected: dict[str, str] = {}
         skipped = 0
+        final_stage = 'commit'
         persisted_stages = self.state.completed_stage_map(samples)
         for sample in samples:
             completed[sample.sample_id].update(
                 persisted_stages[sample.sample_id]
             )
             skipped += len(completed[sample.sample_id])
-            if "commit" not in completed[sample.sample_id]:
+            if final_stage not in completed[sample.sample_id]:
                 for spec in self.specs:
                     if spec.name not in completed[sample.sample_id]:
                         continue
@@ -183,7 +184,7 @@ class AsyncDagRunner:
 
         if self.progress is not None:
             ready_images = sum(
-                "commit" in completed[sample.sample_id] for sample in samples
+                final_stage in completed[sample.sample_id] for sample in samples
             )
             self.progress.execution_started(
                 ready_images,
@@ -247,6 +248,11 @@ class AsyncDagRunner:
                 key = (event.sample.sample_id, event.stage)
                 scheduled.discard(key)
                 runtime = self._spec_by_name[event.stage].runtime
+                if event.result is not None:
+                    try:
+                        self.state.record_success(event.result, event.attempts)
+                    except OSError as error:
+                        event = replace(event, result=None, error=f'artifact commit: {error}')
                 if (
                     event.error is not None
                     and event.attempts <= runtime.retry_limit
@@ -262,7 +268,6 @@ class AsyncDagRunner:
                     )
                     continue
                 if event.result is not None:
-                    self.state.record_success(event.result, event.attempts)
                     completed[event.sample.sample_id].add(event.stage)
                     reason = self.handler.rejection_reason(
                         event.stage, event.result.metadata
@@ -287,7 +292,7 @@ class AsyncDagRunner:
                             event.sample.relative_image_path,
                         )
                     completed_during_run += 1
-                    if event.stage == "commit" and self.progress is not None:
+                    if event.stage == final_stage and self.progress is not None:
                         self.progress.image_completed()
                 else:
                     self.state.record_failure(

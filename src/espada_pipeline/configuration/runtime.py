@@ -66,6 +66,8 @@ def load_runtime_config(
         for name in stage_overrides
     }
     max_in_flight = int(execution["max_in_flight_samples"])
+    if storage.get('checkpoint_retention', 'keep') not in {'keep', 'compact'}:
+        raise ValueError('storage.checkpoint_retention must be keep or compact')
     shard_size = int(storage["shard_size"])
     if max_in_flight <= 0:
         raise ValueError("execution.max_in_flight_samples must be positive")
