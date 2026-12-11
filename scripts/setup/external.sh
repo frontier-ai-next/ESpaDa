@@ -189,6 +189,9 @@ download_file() {
     fi
 
     mkdir -p "${target%/*}"
+    if [[ -L "$temp" || ( -e "$temp" && ! -f "$temp" ) ]]; then
+        error "Checkpoint partial path is not a regular file: $temp. Move it aside and rerun setup."
+    fi
     if ! verify_weight "$temp" "$digest"; then
         if [[ "$DOWNLOADER" == "curl" ]]; then
             download_with_curl "$url" "$temp" \

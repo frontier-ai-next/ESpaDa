@@ -129,6 +129,15 @@ class CheckpointDownloads(unittest.TestCase):
         self.assert_published(self.run_download())
         self.assertEqual(self.requests, [])
 
+    def test_existing_directory_is_not_used_as_a_checkpoint_partial(self):
+        self.part.mkdir()
+        result = self.run_download()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("not a regular file", result.stdout)
+        self.assertTrue(self.part.is_dir())
+        self.assertFalse(self.target.exists())
+        self.assertEqual(self.requests, [])
+
     def test_bad_checksum_does_not_publish_or_retain_a_corrupt_prefix(self):
         self.behavior = "corrupt"
         self.part.write_bytes(PAYLOAD[:512])
