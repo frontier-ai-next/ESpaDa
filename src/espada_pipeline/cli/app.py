@@ -16,7 +16,7 @@ from ..configuration.loader import (
 from ..configuration.runtime import RuntimeConfig, load_runtime_config
 from ..pipeline.registry import BATCH_HANDLER_METHODS
 from ..pipeline.progress import PipelineProgress
-from ..pipeline.spec import STAGE_DEPENDENCIES
+from ..pipeline.recipes import Recipe, resolve_recipe
 from .logging import PipelineLogManager, diagnostic_log_path
 from .parser import build_parser
 
@@ -39,6 +39,13 @@ def main(arguments: list[str] | None = None) -> int:
 
             result = export_queries(options.snapshot, read_queries(options.queries), options.output)
             print(f"examples={len(result['examples'])} refused={len(result['refused'])}")
+            return 0
+        if options.command == 'refine':
+            from ..scene.refinement import refine
+
+            refine(options.snapshot, options.object_id, load_json_config(options.policy),
+                   options.output, anchor=options.anchor, predicate=options.predicate)
+            print(options.output)
             return 0
         return _run_command(options)
     except (
@@ -64,7 +71,10 @@ def _run_command(options: argparse.Namespace) -> int:
     data_config = load_json_config(data_config_path)
     if options.devices is not None:
         _override_gpu_devices(pipeline_config, options.devices)
-    _override_api_type(pipeline_config, options.api_type)
+    requested = tuple(item.strip() for item in options.outputs.split(',')) if options.outputs is not None else ()
+    recipe = resolve_recipe(pipeline_config, options.profile, requested)
+    if recipe.outputs == ('legacy',):
+        _override_api_type(pipeline_config, options.api_type)
     runtime = load_runtime_config(project_root, pipeline_config, data_config)
     images_root = configured_data_path(
         project_root,
@@ -77,6 +87,7 @@ def _run_command(options: argparse.Namespace) -> int:
             data_config_path,
             images_root,
             runtime,
+            recipe,
         )
         return 0
 
@@ -89,7 +100,7 @@ def _run_command(options: argparse.Namespace) -> int:
     from ..pipeline.runner import run_production_pipeline_sync
 
     log_path = diagnostic_log_path(runtime.state_root)
-    display_log_path = log_path.relative_to(project_root)
+    display_log_path = log_path.relative_to(project_root) if log_path.is_relative_to(project_root) else log_path
     progress = PipelineProgress(display_log_path)
     try:
         with PipelineLogManager(log_path, progress) as log_manager:
@@ -104,6 +115,7 @@ def _run_command(options: argparse.Namespace) -> int:
                     options.regenerate,
                     progress=progress,
                     log_queue=log_manager.queue,
+                    recipe=recipe,
                 )
             except Exception:
                 LOGGER.exception("pipeline command failed")
@@ -162,6 +174,7 @@ def _print_dry_run(
     data_config_path: Path,
     images_root: Path,
     runtime: RuntimeConfig,
+    recipe: Recipe,
 ) -> None:
     """Prints resolved execution settings without initializing resources."""
 
@@ -171,9 +184,10 @@ def _print_dry_run(
     print(f"images_root: {images_root}")
     print(f"discovered_samples: {discovered}")
     print(f"device: {runtime.device}")
-    devices = ",".join(runtime.gpu_devices) or "-"
-    print(f"gpu_devices: {devices}")
-    print(f"gpu_worker_count: {len(runtime.gpu_devices)}")
+    gpu_devices = runtime.gpu_devices if recipe.grounding != 'opencv_hog' else ()
+    devices = ','.join(gpu_devices) or '-'
+    print(f'gpu_devices: {devices}')
+    print(f'gpu_worker_count: {len(gpu_devices)}')
     print(f"torch_num_threads: {runtime.torch_num_threads}")
     print(f"torch_num_interop_threads: {runtime.torch_num_interop_threads}")
     thread_pool_workers = runtime.thread_pool_workers or "default"
@@ -183,10 +197,11 @@ def _print_dry_run(
         "attribute_object_concurrency: "
         f"{runtime.attribute_object_concurrency}"
     )
-    print("stages:")
-    for name, dependency_names in STAGE_DEPENDENCIES.items():
+    print(f"outputs: {','.join(recipe.outputs)}")
+    print('stages:')
+    for name, dependency_names in recipe.dependencies.items():
         dependencies = ",".join(dependency_names) or "-"
-        stage_runtime = runtime.stages[name]
+        stage_runtime = runtime.stage(name)
         worker_concurrency = stage_runtime.worker_concurrency
         if name in BATCH_HANDLER_METHODS and runtime.gpu_devices:
             worker_concurrency = max(
@@ -195,6 +210,8 @@ def _print_dry_run(
             )
         print(
             f"  {name}: dependencies={dependencies} "
+            f"backends={','.join(recipe.backends(name)) or '-'} "
+            f"reuse=verified-checkpoints reason=requested-outputs-or-dependency "
             f"workers={worker_concurrency} "
             f"queue={stage_runtime.queue_capacity} "
             f"batch={stage_runtime.batch_size} "

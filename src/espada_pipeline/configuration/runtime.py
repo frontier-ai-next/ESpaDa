@@ -45,6 +45,13 @@ class RuntimeConfig:
     gpu_worker_timeout_seconds: float = 3600.0
     vlm_load_balancing: VlmLoadBalancingConfig = VlmLoadBalancingConfig()
     thread_pool_workers: int | None = None
+    default_stage: StageRuntimeConfig | None = None
+
+    def stage(self, name: str) -> StageRuntimeConfig:
+        settings = self.stages.get(name, self.default_stage)
+        if settings is None:
+            raise ValueError(f'runtime configuration is missing stage {name}')
+        return settings
 
 
 def load_runtime_config(
@@ -124,6 +131,7 @@ def load_runtime_config(
         gpu_worker_timeout_seconds=gpu_worker_timeout_seconds,
         vlm_load_balancing=_vlm_load_balancing_config(execution),
         thread_pool_workers=thread_pool_workers,
+        default_stage=default_stage,
     )
 
 

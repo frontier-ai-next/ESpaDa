@@ -23,23 +23,20 @@ from .orchestrator import AsyncDagRunner, StageSpec
 from .progress import PipelineProgress
 from .registry import BATCH_HANDLER_METHODS
 from .spec import REGENERATION_SCOPES, STAGE_DEPENDENCIES
+from .recipes import Recipe, resolve_recipe
 from .state import PipelineStateStore
 
 
 LOGGER = logging.getLogger(__name__)
 
 
-def build_stage_specs(runtime: RuntimeConfig) -> tuple[StageSpec, ...]:
+def build_stage_specs(runtime: RuntimeConfig, recipe: Recipe | None = None) -> tuple[StageSpec, ...]:
     """Builds the configured production DAG in declaration order."""
 
-    missing = set(STAGE_DEPENDENCIES) - set(runtime.stages)
-    if missing:
-        raise ValueError(
-            f"runtime configuration is missing stages: {sorted(missing)}"
-        )
+    dependencies_by_stage = recipe.dependencies if recipe else STAGE_DEPENDENCIES
     specs = []
-    for name, dependencies in STAGE_DEPENDENCIES.items():
-        stage_runtime = runtime.stages[name]
+    for name, dependencies in dependencies_by_stage.items():
+        stage_runtime = runtime.stage(name)
         if name in BATCH_HANDLER_METHODS and runtime.gpu_devices:
             stage_runtime = replace(
                 stage_runtime,
@@ -71,9 +68,13 @@ async def run_production_pipeline(
     logger: logging.Logger | None = None,
     progress: PipelineProgress | None = None,
     log_queue: object | None = None,
+    recipe: Recipe | None = None,
 ) -> RunSummary:
     """Runs or resumes the complete production pipeline for discovered images."""
 
+    recipe = recipe or resolve_recipe(pipeline_config, 'full')
+    pipeline_config = {**pipeline_config, '_recipe_outputs': recipe.outputs,
+                       '_recipe_grounding': recipe.grounding}
     active_logger = logger or LOGGER
     if runtime.thread_pool_workers is not None:
         loop = asyncio.get_running_loop()
@@ -96,8 +97,8 @@ async def run_production_pipeline(
     state = PipelineStateStore(runtime.state_root, coordinator=True)
     pool = None
     try:
-        signatures, volatile = stage_configurations(project_root, pipeline_config, data_config, STAGE_DEPENDENCIES)
-        state.configure_cache(STAGE_DEPENDENCIES, signatures, volatile)
+        signatures, volatile = stage_configurations(project_root, pipeline_config, data_config, recipe.dependencies)
+        state.configure_cache(recipe.dependencies, signatures, volatile)
         pipeline_config['_stage_signatures'] = signatures
         discovery_started_at = time.monotonic()
         active_logger.info("sample discovery started: images_root=%s", images_root)
@@ -117,7 +118,7 @@ async def run_production_pipeline(
             active_logger,
             progress,
         )
-        if runtime.gpu_devices:
+        if runtime.gpu_devices and recipe.grounding != 'opencv_hog':
             if progress is not None:
                 progress.workers_starting(runtime.gpu_devices)
             pool = GpuWorkerPool(
@@ -131,10 +132,11 @@ async def run_production_pipeline(
             )
             handler = GpuPoolStageHandler(local_handler, pool)
         else:
-            configure_torch_runtime(runtime)
+            if recipe.grounding != 'opencv_hog':
+                configure_torch_runtime(runtime)
             handler = local_handler
         runner = AsyncDagRunner(
-            build_stage_specs(runtime),
+            build_stage_specs(runtime, recipe),
             handler,
             state,
             active_logger,
@@ -146,7 +148,7 @@ async def run_production_pipeline(
                     f"unknown regeneration scope: {regeneration_scope}"
                 )
             stage = REGENERATION_SCOPES[regeneration_scope]
-            if stage not in STAGE_DEPENDENCIES:
+            if stage not in recipe.dependencies:
                 raise ValueError(f'regeneration scope {regeneration_scope} is unavailable for this recipe')
             requested_stages = runner.downstream_closure(stage)
             invalidated = state.invalidate(samples, requested_stages)
@@ -185,6 +187,7 @@ def run_production_pipeline_sync(
     logger: logging.Logger | None = None,
     progress: PipelineProgress | None = None,
     log_queue: object | None = None,
+    recipe: Recipe | None = None,
 ) -> RunSummary:
     """Runs the asynchronous production pipeline from a synchronous CLI."""
 
@@ -199,5 +202,6 @@ def run_production_pipeline_sync(
             logger,
             progress,
             log_queue,
+            recipe,
         )
     )

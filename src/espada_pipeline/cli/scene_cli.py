@@ -31,7 +31,11 @@ def run_scene(args: argparse.Namespace) -> int:
     store = SceneStore(args.store)
     if args.scene_command == "correct":
         edit = json.loads(args.edit.read_text(encoding="utf-8"))
-        print(store.correct(args.scene_id, args.revision, edit))
+        changed = store.correct(args.scene_id, args.revision, edit)
+        print(changed)
+        export = review_export(changed)
+        if export:
+            print(f'Updated examples: {export}')
     elif args.scene_command == "review":
         serve_review(store, args.scene_id, args.port)
     else:
@@ -39,11 +43,28 @@ def run_scene(args: argparse.Namespace) -> int:
     return 0
 
 
+def review_export(path: Path) -> Path | None:
+    from ..scene.query import export_queries, QuerySpec
+
+    scene = load_snapshot(path)
+    specs = scene["provenance"].get("queries")
+    if specs is None:
+        return None
+    target = path.parent / "reviewed" / path.name
+    if not target.is_file():
+        export_queries(path, [QuerySpec.from_dict(spec) for spec in specs], target)
+    return target
+
+
 def scene_overlay(store: SceneStore, scene: dict) -> bytes:
     from PIL import Image, ImageDraw
 
     with Image.open(store.root / scene["image"]["path"]) as source:
         image = source.convert("RGB")
+    for obj in scene['inventory']['objects']:
+        if obj['mask']:
+            with Image.open(store.root / obj['mask']) as mask:
+                image.paste((50, 180, 90), mask=mask.convert('L').point(lambda value: value // 3))
     draw = ImageDraw.Draw(image)
     for obj in scene["inventory"]["objects"]:
         if obj["bbox"] is None:
@@ -76,18 +97,26 @@ def serve_review(store: SceneStore, scene_id: str, port: int) -> None:
             if self.path == "/overlay.png":
                 self.reply(scene_overlay(store, scene), "image/png")
                 return
+            if self.path == '/reviewed-examples.json':
+                export = review_export(path)
+                if export:
+                    self.reply(export.read_bytes(), 'application/json; charset=utf-8')
+                else:
+                    self.send_error(404)
+                return
             if self.path != "/":
                 self.send_error(404)
                 return
             details = escape(json.dumps({
                 key: scene.get(key) for key in ("inventory", "facts", "judge", "legacy_records", "edits")
             }, indent=2, ensure_ascii=False))
+            link = '<p><a href="/reviewed-examples.json">Current executable examples</a></p>' if 'queries' in scene['provenance'] else ''
             page = f"""<!doctype html><meta charset="utf-8"><title>ESpaDa review</title>
 <style>body{{font:16px system-ui;max-width:70rem;margin:2rem auto}}
 img{{max-width:100%;max-height:70vh}}textarea{{width:100%;min-height:8rem}}
 pre{{white-space:pre-wrap}}</style>
 <h1>Scene review</h1><p>Revision <code>{path.stem}</code></p>
-<img alt="Candidates and labels in the original image" src="/overlay.png">
+<img alt="Candidates and labels in the original image" src="/overlay.png">{link}
 <form id="review"><label>Correction JSON
 <textarea id="edit" required placeholder='{{"kind":"label","object_id":"…","value":"…","basis":"…"}}'></textarea>
 </label><button>Save revision</button></form><p id="status" role="status"></p>
@@ -120,6 +149,7 @@ document.getElementById('review').onsubmit = async function (event) {{
                     raise ValueError("invalid review request size")
                 request = json.loads(self.rfile.read(size))
                 path = store.correct(scene_id, request["revision"], request["edit"])
+                review_export(path)
                 body = path.stem
                 status = 200
             except (ValueError, KeyError, TypeError, AttributeError) as error:
