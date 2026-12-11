@@ -54,19 +54,28 @@ def configured_data_path(
 def load_environment_file(path: Path) -> None:
     """Loads unset environment variables from a dotenv file."""
 
-    for raw_line in path.read_text(encoding="utf-8").splitlines():
+    assignments = {}
+    for number, raw_line in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), 1):
         line = raw_line.strip()
         if not line or line.startswith("#"):
             continue
 
-        parts = shlex.split(line, comments=True)
-        if parts[0] == "export":
+        error = f"{path}:{number}: expected a single NAME=value assignment"
+        try:
+            parts = shlex.split(line, comments=True)
+        except ValueError:
+            raise ValueError(error) from None
+        if parts[:1] == ["export"]:
             parts = parts[1:]
         if len(parts) != 1 or "=" not in parts[0]:
-            raise ValueError(f"unsupported environment line: {raw_line}")
+            raise ValueError(error)
 
-        assignment = parts[0]
-        name, value = assignment.split("=", maxsplit=1)
+        name, value = parts[0].split("=", maxsplit=1)
+        if not name or "\x00" in name or "\x00" in value:
+            raise ValueError(error)
+        assignments.setdefault(name, value)
+
+    for name, value in assignments.items():
         os.environ.setdefault(name, value)
 
 
@@ -89,4 +98,10 @@ def required_environment_path(name: str) -> Path:
             f"{DEFAULT_PROJECT_ROOT / 'environments' / 'pipeline.env'}"
         )
 
-    return Path(os.environ[name]).expanduser().resolve()
+    value = os.environ[name]
+    if not value.strip():
+        raise ValueError(f'required model path {name} is empty')
+    path = Path(value).expanduser().resolve()
+    if not path.exists():
+        raise FileNotFoundError(f'{name} does not exist: {path}')
+    return path
