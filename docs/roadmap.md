@@ -7,7 +7,7 @@ checkout was empty. Work is isolated in a separate worktree from the clean clone
 | --- | --- |
 | B1 Scene contract | Unit checks passed. Capture all returned proposals and per-task eligibility. Bound localization questions to identifiable targets. |
 | B2 Scene store | Unit checks cover migration, invalidation and review revisions. Publish immutable snapshots and apply a revision-checked review. |
-| B3 Query engine | Execute checked operators against snapshots and render answers from the execution result. |
+| B3 Query engine | Unit checks cover stale facts, ambiguity and ID/order invariance. Execute checked operators against snapshots and render answers from the execution result. |
 | B4 Task recipes | Resolve requested outputs to the existing runner's stages and exercise a 2D plan. |
 | B5 Action grounding | Ground a visible part and export visual placement regions and overlays. |
 | B6 Video | Process a continuous clip and produce evidence-linked temporal training examples. |

@@ -34,6 +34,12 @@ def main(arguments: list[str] | None = None) -> int:
             from .scene_cli import run_scene
 
             return run_scene(options)
+        if options.command == 'query':
+            from ..scene.query import export_queries, read_queries
+
+            result = export_queries(options.snapshot, read_queries(options.queries), options.output)
+            print(f"examples={len(result['examples'])} refused={len(result['refused'])}")
+            return 0
         return _run_command(options)
     except (
         KeyError,

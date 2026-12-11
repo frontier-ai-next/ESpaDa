@@ -63,4 +63,8 @@ def build_parser() -> argparse.ArgumentParser:
     from .scene_cli import register_scene
 
     register_scene(subparsers)
+    query = subparsers.add_parser('query', help='execute queries against a saved scene')
+    query.add_argument('snapshot', type=Path)
+    query.add_argument('queries', type=Path)
+    query.add_argument('output', type=Path)
     return parser
