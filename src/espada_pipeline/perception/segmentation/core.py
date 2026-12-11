@@ -642,8 +642,10 @@ def _da3_sky_regions_per_sample(
 def _install_da3_independent_batching(model: object) -> None:
     """Installs per-image DA3 postprocessing for a true batch dimension."""
 
-    nested = model.model
-    for branch in (nested.da3, nested.da3_metric):
+    network = model.model
+    has_metric_branch = hasattr(network, "da3_metric")
+    branches = (network.da3, network.da3_metric) if has_metric_branch else (network,)
+    for branch in branches:
         branch._espada_original_mono_sky = (
             branch._process_mono_sky_estimation
         )
@@ -651,25 +653,27 @@ def _install_da3_independent_batching(model: object) -> None:
             _da3_mono_sky_per_sample,
             branch,
         )
-    nested._espada_original_metric_scaling = nested._apply_metric_scaling
-    nested._espada_original_depth_alignment = nested._apply_depth_alignment
-    nested._espada_original_sky_regions = nested._handle_sky_regions
-    nested._apply_metric_scaling = MethodType(
+    if not has_metric_branch:
+        return
+    network._espada_original_metric_scaling = network._apply_metric_scaling
+    network._espada_original_depth_alignment = network._apply_depth_alignment
+    network._espada_original_sky_regions = network._handle_sky_regions
+    network._apply_metric_scaling = MethodType(
         _da3_metric_scaling_per_sample,
-        nested,
+        network,
     )
-    nested._apply_depth_alignment = MethodType(
+    network._apply_depth_alignment = MethodType(
         _da3_depth_alignment_per_sample,
-        nested,
+        network,
     )
-    nested._handle_sky_regions = MethodType(
+    network._handle_sky_regions = MethodType(
         _da3_sky_regions_per_sample,
-        nested,
+        network,
     )
 
 
 class Da3Lifter:
-    """Runs the source pipeline's metric Depth Anything 3 checkpoint."""
+    """Runs a configured Depth Anything 3 checkpoint."""
 
     device: torch.device
     model: object
