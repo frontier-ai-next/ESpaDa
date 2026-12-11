@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-import os
 from pathlib import Path
 
 import numpy as np
@@ -226,9 +225,6 @@ class YoloWorldDetector:
         self.device = device
         self.raw_score_threshold = config.raw_score_threshold
         self.max_raw_detections = config.max_raw_detections
-        if Path.cwd() != yolo_world_root:
-            os.chdir(yolo_world_root)
-
         model_config = Config.fromfile(model_config_path.as_posix())
         model_config.work_dir = (
             yolo_world_root / "work_dirs" / model_config_path.stem

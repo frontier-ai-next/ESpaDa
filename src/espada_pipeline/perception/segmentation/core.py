@@ -19,7 +19,7 @@ from ..object_filtering import (
 )
 
 from ...dataset.io import save_ply, stage_directory, write_json
-from ..model_runtime import GpuTimer
+from ..model_runtime import GpuTimer, install_torch_compiler_compatibility
 from ...scene.inventory import build_inventory, localization_question
 from ..pointing import (
     add_mask_padding,
@@ -141,7 +141,7 @@ def deproject_depth(
     depth: np.ndarray,
     intrinsics: np.ndarray,
 ) -> np.ndarray:
-    """Back-projects metric depth into OpenCV camera coordinates."""
+    """Back-projects depth into OpenCV camera coordinates in the input units."""
 
     height, width = depth.shape
     focal_x, focal_y = float(intrinsics[0, 0]), float(intrinsics[1, 1])
@@ -200,6 +200,7 @@ class Sam2Segmenter:
         use_amp: bool,
         device: torch.device,
     ) -> None:
+        install_torch_compiler_compatibility()
         from transformers import Sam2Model, Sam2Processor
 
         self.device = device
@@ -702,7 +703,7 @@ class Da3Lifter:
         self,
         image_paths: list[Path],
     ) -> list[dict[str, np.ndarray]]:
-        """Predicts metric geometry for independent images in one DA3 batch."""
+        """Predicts geometry for independent images in one DA3 batch."""
 
         views, _, _ = self.model.input_processor(
             [path.as_posix() for path in image_paths],
@@ -719,10 +720,9 @@ class Da3Lifter:
             dtype=torch.float16,
             enabled=amp_enabled,
         ):
-            raw_output = self.model.forward(
-                model_input,
-                export_feat_layers=[],
-            )
+            # The pinned DA3 API queries CUDA's BF16 support even on CPU.
+            forward = self.model.model if self.device.type == "cpu" else self.model.forward
+            raw_output = forward(model_input, export_feat_layers=[])
         predictions = []
         for sample_index in range(len(image_paths)):
             sample_output = _slice_da3_mapping(
@@ -738,6 +738,7 @@ class Da3Lifter:
             predictions.append(
                 {
                     "depth": prediction.depth[0].astype(np.float32),
+                    "is_metric": np.asarray(bool(sample_output.get("is_metric", False))),
                     "conf": prediction.conf[0].astype(np.float32),
                     "intrinsics": prediction.intrinsics[0].astype(np.float32),
                     "extrinsics": prediction.extrinsics[0].astype(np.float32),
@@ -948,6 +949,7 @@ def _build_lifted_record(
         ],
         "gravity_alignment_applied": False,
         "coordinate_frame": "camera_opencv",
+        "depth_units": "meters" if bool(geometry["is_metric"]) else "relative",
         "perspective_fields": {
             "model_id": perspective["model_id"],
             "roll_deg": round(perspective["roll_deg"], 6),
@@ -1102,7 +1104,7 @@ def save_segmentation_artifacts(
         "x": "right",
         "y": "down",
         "z": "forward",
-        "units": "meters",
+        "units": record.get("depth_units", "meters"),
         "gravity_source": record["intrinsics_source"],
     }
     write_json(

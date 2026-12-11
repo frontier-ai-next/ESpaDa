@@ -1007,6 +1007,14 @@ def compute_relations(
     legacy_frame["relation_specific"] = True
     legacy_frame["note"] = "See coordinate_frames and relation_frames."
 
+    relative_depth = (input_coordinate_frame or {}).get("units") == "relative"
+    scale_dependent = {"on", "supports", "touching", "near", "far"}
+    if relative_depth:
+        for frame in (legacy_frame, camera_frame, gravity_frame):
+            frame["units"] = "relative"
+            frame["relations"] = [
+                name for name in frame["relations"] if name not in scale_dependent
+            ]
     pairs: list[dict] = []
     for source_id, target_id in itertools.combinations(object_ids, 2):
         if source_id not in geometry or target_id not in geometry:
@@ -1018,6 +1026,19 @@ def compute_relations(
         candidates = _pair_relation_candidates(
             source, target, gravity_available, cfg
         )
+        if relative_depth:
+            candidates = [
+                candidate for candidate in candidates
+                if candidate["type"] not in scale_dependent
+            ]
+            for candidate in candidates:
+                if "raw_m" in candidate.get("value", {}):
+                    del candidate["value"]
+                evidence = candidate["evidence"]
+                candidate["evidence"] = {
+                    key.removesuffix("_m") + "_relative" if key.endswith("_m") else key: value
+                    for key, value in evidence.items()
+                }
         relations = _select_relations(candidates, top_k, cfg)
         unresolved = _unresolvable_relation_classes(
             source, target, gravity_available, cfg
@@ -1030,7 +1051,7 @@ def compute_relations(
                 "status": status,
                 "resolvable": True,
                 "relations": relations,
-                "metrics": _pair_metrics(source, target, gravity_available),
+                "metrics": {} if relative_depth else _pair_metrics(source, target, gravity_available),
                 "unresolvable_relations": unresolved,
             }
         )

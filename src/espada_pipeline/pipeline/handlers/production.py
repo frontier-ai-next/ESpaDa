@@ -161,6 +161,34 @@ class ProductionStageHandler(StageHandler):
         if 'commit' in completed_stages and self.data_config['storage'].get('checkpoint_retention') == 'compact':
             self.stage_committed('commit', sample)
 
+    def _ram_tagger(self):
+        def create():
+            root = required_environment_path("ESPADA_RAM_ROOT")
+            if not (root / "ram" / "__init__.py").is_file():
+                raise ValueError(f"ESPADA_RAM_ROOT must contain the ram package: {root}")
+            checkpoint = required_environment_path("ESPADA_RAM_CHECKPOINT")
+            if not checkpoint.is_file() or checkpoint.stat().st_size == 0:
+                raise ValueError(f"ESPADA_RAM_CHECKPOINT must be a nonempty file: {checkpoint}")
+
+            from ...perception.model_runtime import (
+                install_torch_compiler_compatibility,
+                install_transformers_modeling_compatibility,
+            )
+            from ...perception.tagging import RamTagger
+
+            install_torch_compiler_compatibility()
+            install_transformers_modeling_compatibility()
+            self._add_import_path(root)
+            values = self.config["image_tagging"]
+            return RamTagger(
+                checkpoint_path=checkpoint,
+                image_size=int(values["ram_image_size"]),
+                vit=str(values["ram_vit"]),
+                device=self._device(),
+            )
+
+        return self._resource("tagger", create)
+
     def _run_tagging_batch(
         self,
         samples: list[PipelineSample],
@@ -169,12 +197,7 @@ class ProductionStageHandler(StageHandler):
 
         from PIL import Image
 
-        from ...perception.model_runtime import (
-            GpuTimer,
-            install_torch_compiler_compatibility,
-            install_transformers_modeling_compatibility,
-        )
-        from ...perception.tagging import RamTagger, build_tagging_record
+        from ...perception.tagging import build_tagging_record
 
         started_at = time.monotonic()
         for sample in samples:
@@ -182,18 +205,8 @@ class ProductionStageHandler(StageHandler):
                 "stage started: stage=tagging sample=%s",
                 sample.relative_image_path,
             )
-        install_torch_compiler_compatibility()
-        install_transformers_modeling_compatibility()
-        self._add_import_path(required_environment_path("ESPADA_RAM_ROOT"))
-        tagger = self._resource(
-            "tagger",
-            lambda: RamTagger(
-                checkpoint_path=required_environment_path("ESPADA_RAM_CHECKPOINT"),
-                image_size=int(self.config["image_tagging"]["ram_image_size"]),
-                vit=str(self.config["image_tagging"]["ram_vit"]),
-                device=self._device(),
-            ),
-        )
+        tagger = self._ram_tagger()
+        from ...perception.model_runtime import GpuTimer
         images = []
         for sample in samples:
             with Image.open(sample.image_path) as source:
@@ -492,25 +505,10 @@ class ProductionStageHandler(StageHandler):
 
         from PIL import Image
 
-        from ...perception.model_runtime import (
-            GpuTimer,
-            install_torch_compiler_compatibility,
-            install_transformers_modeling_compatibility,
-        )
-        from ...perception.tagging import RamTagger, build_tagging_record
+        from ...perception.tagging import build_tagging_record
 
-        install_torch_compiler_compatibility()
-        install_transformers_modeling_compatibility()
-        self._add_import_path(required_environment_path("ESPADA_RAM_ROOT"))
-        tagger = self._resource(
-            "tagger",
-            lambda: RamTagger(
-                checkpoint_path=required_environment_path("ESPADA_RAM_CHECKPOINT"),
-                image_size=int(self.config["image_tagging"]["ram_image_size"]),
-                vit=str(self.config["image_tagging"]["ram_vit"]),
-                device=self._device(),
-            ),
-        )
+        tagger = self._ram_tagger()
+        from ...perception.model_runtime import GpuTimer
         with Image.open(sample.image_path) as source:
             image = source.convert("RGB")
         with GpuTimer("ram") as timer:
@@ -1075,7 +1073,10 @@ class ProductionStageHandler(StageHandler):
 
         checkpoints = self._checkpoint_scene_dir(sample)
         inventory = read_json(checkpoints / "inventory.json")
+        scene_geometry = read_json(checkpoints / self._artifact_filename("scene_geometry"))
         calibration = str(self.config['scene_geometry'].get('metric_calibration', '')).strip()
+        if scene_geometry.get("input_coordinate_frame", {}).get("units") == "relative":
+            calibration = ""
         attributes = read_json(checkpoints / self._artifact_filename(
             "region_captioning", "object_attributes_filename",
         ))["objects"]
@@ -1085,7 +1086,6 @@ class ProductionStageHandler(StageHandler):
                 obj["capabilities"].append("attributes")
             if calibration and 'relative_depth' in obj['capabilities']:
                 obj['capabilities'].append('metric_geometry')
-        scene_geometry = read_json(checkpoints / self._artifact_filename("scene_geometry"))
         judge = read_json(checkpoints / self._artifact_filename("vlm_judge"))
         snapshot = SceneStore(self.runtime.state_root / "scenes").publish(
             sample.sample_id, sample.image_path, inventory, checkpoints,
