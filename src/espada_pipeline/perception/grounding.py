@@ -8,6 +8,8 @@ from pathlib import Path
 
 import numpy as np
 
+from ..scene.inventory import localization_question
+
 
 @dataclass(frozen=True)
 class GroundingConfig:
@@ -68,36 +70,35 @@ def filter_and_rank_boxes(
     image_height: int,
     stoplist: frozenset[str],
     config: GroundingConfig,
+    *,
+    inventory: list[dict[str, object]] | None = None,
 ) -> list[dict[str, object]]:
     """Applies the source post-YOLO stoplist and geometric filters."""
 
     frame_area = float(image_width * image_height)
     survivors: list[dict[str, object]] = []
     for box in raw_boxes:
-        if box["label"] in stoplist:
-            continue
         x1, y1, x2, y2 = box["bbox_xyxy"]
         x1, x2 = sorted(
-            (max(0.0, float(x1)), min(float(image_width), float(x2)))
+            (np.clip(float(x1), 0, image_width), np.clip(float(x2), 0, image_width))
         )
         y1, y2 = sorted(
-            (max(0.0, float(y1)), min(float(image_height), float(y2)))
+            (np.clip(float(y1), 0, image_height), np.clip(float(y2), 0, image_height))
         )
         width, height = x2 - x1, y2 - y1
-        if width <= 1 or height <= 1:
-            continue
         area_fraction = (width * height) / frame_area
-        if not (
-            config.box_min_area_fraction
-            <= area_fraction
-            <= config.box_max_area_fraction
+        reason = None
+        if box['label'] in stoplist:
+            reason = 'stoplist'
+        elif width <= 1 or height <= 1 or not (
+            config.box_min_area_fraction <= area_fraction <= config.box_max_area_fraction
         ):
-            continue
-        if max(width / height, height / width) > config.box_max_aspect_ratio:
-            continue
-        if float(box["detection_score"]) < config.box_score_threshold:
-            continue
-        survivors.append(
+            reason = 'box_area'
+        elif max(width / height, height / width) > config.box_max_aspect_ratio:
+            reason = 'box_aspect_ratio'
+        elif float(box['detection_score']) < config.box_score_threshold:
+            reason = 'box_score'
+        candidate = (
             {
                 **box,
                 "bbox_xyxy": [
@@ -109,6 +110,13 @@ def filter_and_rank_boxes(
                 "area_frac": round(area_fraction, 5),
             }
         )
+        candidate['grounding_exclusion_reason'] = reason
+        if inventory is not None:
+            inventory.append(candidate)
+        if reason is None:
+            survivors.append(candidate)
+    if inventory is not None:
+        assign_object_ids(inventory)
     if not survivors:
         return []
 
@@ -120,16 +128,29 @@ def filter_and_rank_boxes(
         [candidate["detection_score"] for candidate in survivors],
         dtype=float,
     )
-    kept = [
-        survivors[index]
-        for index in nms_class_agnostic(boxes, scores, config.box_nms_iou)
-    ]
+    indices = nms_class_agnostic(boxes, scores, config.box_nms_iou)
+    kept = [survivors[index] for index in indices]
+    if inventory is not None:
+        for index in set(range(len(survivors))) - set(indices):
+            candidate = survivors[index]
+            candidate["grounding_exclusion_reason"] = "nms_overlap"
+            x1, y1, x2, y2 = boxes[index]
+            for other in indices:
+                X1, Y1, X2, Y2 = boxes[other]
+                overlap = max(0, min(x2, X2) - max(x1, X1)) * max(0, min(y2, Y2) - max(y1, Y1))
+                union = (x2-x1)*(y2-y1) + (X2-X1)*(Y2-Y1) - overlap
+                if overlap / union > config.box_nms_iou:
+                    neighbor = survivors[other]
+                    candidate.setdefault("possible_duplicates", []).append(neighbor["object_id"])
+                    neighbor.setdefault("possible_duplicates", []).append(candidate["object_id"])
     kept.sort(
         key=lambda candidate: float(candidate["detection_score"]),
         reverse=True,
     )
     for rank_2d, candidate in enumerate(kept, start=1):
         candidate["rank_2d"] = rank_2d
+    for candidate in kept[config.max_candidates_per_image:]:
+        candidate["grounding_exclusion_reason"] = "grounding_quota"
     return kept[: config.max_candidates_per_image]
 
 
@@ -144,45 +165,34 @@ def assign_object_ids(boxes: list[dict[str, object]]) -> None:
         counters[label] = index + 1
 
 
-def annotation_question(labels: list[str]) -> str:
-    """Builds the shared question from unique first-seen labels."""
-
-    unique_labels = list(dict.fromkeys(labels))
-    return (
-        f"Locate every instance of {', '.join(unique_labels)}. "
-        "Return the answer in JSON."
-    )
-
-
 def build_bboxing_record(
     tagging_record: dict[str, object],
     detections: list[dict[str, object]],
     detect_elapsed_ms: float,
     detect_peak_mb: float,
+    inventory: list[dict[str, object]] | None = None,
 ) -> dict[str, object]:
     """Builds a bbox artifact with lossless pipeline metadata."""
 
-    labels = [str(detection["label"]) for detection in detections]
+    answers = [
+        {"bbox_2d": list(item["bbox_xyxy"]), "label": item["label"]}
+        for item in detections
+    ]
     timings = dict(tagging_record.get("timings", {}))
     timings["detect_ms"] = detect_elapsed_ms
     gpu_peaks = dict(tagging_record.get("gpu_peaks", {}))
     gpu_peaks["detect_mb"] = detect_peak_mb
     return {
         "images": list(tagging_record["images"]),
-        "question": annotation_question(labels),
-        "answer": [
-            {
-                "bbox_2d": list(detection["bbox_xyxy"]),
-                "label": detection["label"],
-            }
-            for detection in detections
-        ],
+        "question": localization_question(answers, "Locate"),
+        "answer": answers,
         "metadata": {
             "schema_version": "1.0",
             "difficulty": tagging_record.get("difficulty", ""),
             "image_size": list(tagging_record["image_size"]),
             "tags": list(tagging_record["tags"]),
             "detections": detections,
+            "inventory": detections if inventory is None else inventory,
             "timings": timings,
             "gpu_peaks": gpu_peaks,
         },

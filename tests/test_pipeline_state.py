@@ -90,10 +90,9 @@ class PipelineStateStoreTest(unittest.TestCase):
 
 @unittest.skipIf(cv2 is None, "OpenCV is not installed")
 class SegmentationCheckpointTest(unittest.TestCase):
-    """Verifies segmentation checkpoints omit candidate mask files."""
+    """Verifies masks are referenced in the separate inventory contract."""
 
-    def test_does_not_persist_candidate_masks(self) -> None:
-        """Keeps pointing and geometry inputs without mask files or paths."""
+    def test_persists_candidate_masks_in_inventory(self) -> None:
 
         with tempfile.TemporaryDirectory() as directory:
             scene_dir = Path(directory) / "checkpoint"
@@ -117,7 +116,9 @@ class SegmentationCheckpointTest(unittest.TestCase):
             scene_input = json.loads(
                 (scene_dir / "scene_input.json").read_text(encoding="utf-8")
             )
-            self.assertFalse((scene_dir / "masks").exists())
+            inventory = json.loads((scene_dir / 'inventory.json').read_text(encoding='utf-8'))
+            self.assertTrue((scene_dir / inventory['objects'][0]['mask']).is_file())
+            self.assertIn('point', inventory['objects'][0]['capabilities'])
             self.assertNotIn("mask_path", json.dumps(segmentation))
             self.assertNotIn("mask_path", json.dumps(scene_input))
             self.assertTrue((scene_dir / "point_clouds/object_000.ply").is_file())
@@ -225,6 +226,7 @@ def _segmentation_detection() -> dict[str, object]:
     return {
         "object_id": "cup_0",
         "label": "cup",
+        "bbox_xyxy": [0, 0, 2, 2],
         "mask": np.array([[False, False], [False, True]], dtype=bool),
         "points_xyz_camera": np.array(
             [[0.0, 0.0, 1.0], [0.1, 0.1, 1.1]],

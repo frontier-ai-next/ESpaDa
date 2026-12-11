@@ -258,7 +258,6 @@ class ProductionStageHandler(StageHandler):
         from ...perception.grounding import (
             GroundingConfig,
             YoloWorldDetector,
-            assign_object_ids,
             build_bboxing_record,
             filter_and_rank_boxes,
         )
@@ -332,14 +331,15 @@ class ProductionStageHandler(StageHandler):
         for index, (sample, tagging) in enumerate(zip(samples, taggings)):
             try:
                 width, height = tagging["image_size"]
+                inventory = []
                 detections = filter_and_rank_boxes(
                     raw_boxes[index],
                     int(width),
                     int(height),
                     TAG_STOPLISTS[str(values["tag_filter_profile"])],
                     box_config,
+                    inventory=inventory,
                 )
-                assign_object_ids(detections)
                 timing, peak, model_batch_size = group_timings.get(
                     index,
                     (0.0, 0.0, 0),
@@ -349,6 +349,7 @@ class ProductionStageHandler(StageHandler):
                     detections,
                     timing,
                     peak,
+                    inventory,
                 )
                 path = self._scene_dir(
                     "grounding_dir",
@@ -548,7 +549,6 @@ class ProductionStageHandler(StageHandler):
         from ...perception.grounding import (
             GroundingConfig,
             YoloWorldDetector,
-            assign_object_ids,
             build_bboxing_record,
             filter_and_rank_boxes,
         )
@@ -591,19 +591,21 @@ class ProductionStageHandler(StageHandler):
         tags = list(tagging["tags"])
         with GpuTimer("detect") as timer:
             raw_boxes = detector.detect(sample.image_path, tags) if tags else []
+        inventory = []
         detections = filter_and_rank_boxes(
             raw_boxes,
             int(width),
             int(height),
             TAG_STOPLISTS[str(values["tag_filter_profile"])],
             box_config,
+            inventory=inventory,
         )
-        assign_object_ids(detections)
         record = build_bboxing_record(
             tagging,
             detections,
             timer.elapsed_ms,
             timer.peak_mb,
+            inventory,
         )
         path = self._scene_dir(
             "grounding_dir",
