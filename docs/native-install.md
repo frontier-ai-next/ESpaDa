@@ -30,9 +30,13 @@ mkdir -p images
    Structured output constrains the response shape. ESpaDa still checks
    provenance and coordinates, and a valid response can contain visual errors.
    Use `region_captioning.preserve_grounding_labels: true` to keep the
-   detector's classes in the export. If the region model proposes a different
-   class, the pipeline records the disagreement and omits that region's
-   generated caption and attributes. The Judge cannot replace locked classes.
+   export labels grounded in detector proposals. The region model can choose
+   an alternative class from overlapping proposals that were suppressed by NMS.
+   When its proposal has no detector support, ESpaDa keeps the original label,
+   records the disagreement and omits that region's generated caption and
+   attributes. The Judge cannot replace locked classes. If structured Judge
+   edits reach the token limit, ESpaDa asks for verdicts on the original QA
+   without applying the incomplete edits.
    For a one-slot local server, start with both `execution.vlm_max_concurrency`
    and `execution.attribute_object_concurrency` set to 1.
 

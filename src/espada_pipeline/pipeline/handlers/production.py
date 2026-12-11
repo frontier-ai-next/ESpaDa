@@ -722,6 +722,7 @@ class ProductionStageHandler(StageHandler):
             self._data_path("segmentation_dir"),
             self._data_path("grounding_dir"),
             filenames,
+            include_grounding_alternatives=values.get("preserve_grounding_labels", False),
         )
         prompt_template = self._prompt(
             "region_captioning_prompt",

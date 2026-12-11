@@ -2,17 +2,19 @@
 
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock
 
 from espada_pipeline.annotations.region_captioning import (
-    RegionCaptioningSource, build_region_captioning_artifacts, region_caption_response_schema,
+    RegionCaptioningSource, build_region_captioning_artifacts, load_region_captioning_source,
+    region_caption_response_schema,
 )
 from espada_pipeline.annotations.structured import compact_qa
 from espada_pipeline.annotations.vlm_client import VlmOutputTruncated
 from espada_pipeline.annotations.vlm_judge import (
     QA_CATEGORY_LAYOUT_KEYS, _audit_qa_grounding, _changed_trusted_point,
-    normalize_judge_corrections,
+    normalize_judge_corrections, request_judge_response,
 )
 from espada_pipeline.annotations.vqa.core import (
     _filter_structured_qa, _qa_references, _repair_choice_items,
@@ -69,6 +71,55 @@ class StructuredVqaTests(unittest.TestCase):
         })
         self.assertEqual(result["scene_input"]["region_captions"], [])
 
+    def test_locking_labels_accepts_only_grounding_alternatives_linked_by_nms(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            seg, boxes = root / "segmentation", root / "grounding"
+            seg.mkdir()
+            boxes.mkdir()
+            segmentation = {
+                "images": ["frame.jpg"], "selected_objects": [{"object_id": "half_0"}],
+            }
+            manifest = {
+                "objects": [], "bboxes_3d_path": "boxes.json", "intrinsics_path": "intrinsics.json",
+                "coordinate_system_path": "frame.json", "gravity_path": "gravity.npy",
+            }
+            detector = {
+                "object_id": "half_0", "label": "half", "bbox_xyxy": [1, 2, 20, 25],
+                "possible_duplicates": ["sandwich_0", "ball_0"],
+            }
+            inventory = [
+                detector,
+                {"object_id": "sandwich_0", "label": "sandwich", "grounding_exclusion_reason": "nms_overlap"},
+                {"object_id": "ball_0", "label": "ball", "grounding_exclusion_reason": "box_score"},
+                {"object_id": "knife_0", "label": "knife", "grounding_exclusion_reason": "nms_overlap"},
+            ]
+            files = {
+                seg / "segmentation.json": segmentation,
+                seg / "scene_input.json": manifest,
+                boxes / "bboxing.json": {"metadata": {"detections": [detector], "inventory": inventory}},
+            }
+            for path, content in files.items():
+                path.write_text(json.dumps(content), encoding="utf-8")
+            source = load_region_captioning_source(
+                seg / "segmentation.json", seg, boxes,
+                {"scene_input": "scene_input.json", "bboxing": "bboxing.json"},
+                include_grounding_alternatives=True,
+            )
+            self.assertEqual(source.objects[0]["grounding_alternative_labels"], ["sandwich"])
+            proposal = {
+                "object_id": "half_0", "canonical_class": "Sandwich", "detailed_caption": "A sandwich.",
+                **dict.fromkeys(("dominant_color", "material", "state", "hand_interaction",
+                                 "occlusion", "truncation", "visibility")),
+            }
+            result = build_region_captioning_artifacts(
+                source, [proposal], seg, preserve_grounding_labels=True,
+            )
+            attrs = result["object_attributes"]
+            self.assertEqual(attrs["grounding_label_refinements"], {"half_0": "sandwich"})
+            self.assertEqual(attrs["objects"]["half_0"]["canonical_class"], "sandwich")
+            self.assertEqual(result["scene_input"]["region_captions"][0]["caption"], "A sandwich.")
+
     def test_judge_does_not_replace_a_locked_grounding_class(self):
         payload = {
             "preserve_grounding_labels": True,
@@ -107,6 +158,26 @@ class StructuredVqaTests(unittest.TestCase):
         self.assertEqual(reviewed['qa_corrections']['general_vqa'], {'0': {'discard': True}})
         prompt = client.complete_with_images.call_args.kwargs['user_prompt']
         self.assertIn('objects.mug.canonical_class', prompt)
+
+    def test_truncated_judge_edits_fall_back_to_audit_without_publishing_edits(self):
+        client = Mock()
+        client.config.structured_output = True
+        statuses = {name: {} for name in QA_CATEGORY_LAYOUT_KEYS}
+        statuses["general_vqa"]["0"] = "unsupported"
+        client.complete_with_images.side_effect = [VlmOutputTruncated("length"), json.dumps(statuses)]
+        payload = {
+            "qa": {name: [] for name in QA_CATEGORY_LAYOUT_KEYS},
+            "object_annotations": self.metadata["objects"], "spatial_relations": [], "metric_information": [],
+        }
+        payload["qa"]["general_vqa"].append({
+            "qa": {"question": "What color is the mug?", "answer": "Yellow."},
+            "provenance": {"object_ids": ["mug"], "facts_used": ["objects.mug.canonical_class"]},
+        })
+        result = json.loads(request_judge_response(client, "full review", b"", "desk", payload))
+        self.assertEqual(result["object_corrections"], {})
+        self.assertEqual(result["qa_corrections"]["general_vqa"], {"0": {"discard": True}})
+        self.assertEqual(client.complete_with_images.call_count, 2)
+        self.assertIn("Classify EVERY question", client.complete_with_images.call_args.kwargs["user_prompt"])
 
     def test_expanded_scope_is_refused_before_any_review_calls(self):
         client = Mock()

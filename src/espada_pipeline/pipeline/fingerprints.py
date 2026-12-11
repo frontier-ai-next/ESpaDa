@@ -26,10 +26,11 @@ _STAGE_ALGORITHM_VERSIONS = {
     "scene_tasks": 3,
     "opencv_grounding": 2,
     "segmentation": 2,
-    "attributes": 2,
+    "attributes": 3,
     "geometry": 2,
     "general_robotics_vqa": 3,
     "spatial_combined_vqa": 3,
+    "judge": 2,
 }
 _CHECKPOINTS = {
     "tagging": ("RAM",),

@@ -11,7 +11,7 @@ from ..validation.qa import (
     validate_natural_qa_field, validate_natural_qa_text,
 )
 from .structured import object_schema, TEXT
-from .vlm_client import VlmClient
+from .vlm_client import VlmClient, VlmOutputTruncated
 from .vqa import SceneSource
 
 
@@ -178,18 +178,29 @@ def request_judge_response(
     """Requests Judge edits and optionally audits final QA for release."""
 
     response_schema = _judge_response_schema(grounding_payload)
-    response = client.complete_with_images(
-        system_prompt=None,
-        user_prompt=prompt,
-        images=[annotated_image],
-        request_label=request_label,
-        response_schema=response_schema,
-    )
-    if grounding_payload is None:
-        return response
-    corrections = normalize_judge_corrections(
-        parse_judge_response(response), grounding_payload,
-    )
+    try:
+        response = client.complete_with_images(
+            system_prompt=None,
+            user_prompt=prompt,
+            images=[annotated_image],
+            request_label=request_label,
+            response_schema=response_schema,
+        )
+    except VlmOutputTruncated:
+        if grounding_payload is None or not client.config.structured_output:
+            raise
+        # Review original QA without publishing partial edits from the cut-off response.
+        LOGGER.warning("Judge edits were truncated; auditing original QA: request=%s", request_label)
+        corrections = {
+            "object_corrections": {},
+            "qa_corrections": {category: {} for category in QA_CATEGORY_LAYOUT_KEYS},
+        }
+    else:
+        if grounding_payload is None:
+            return response
+        corrections = normalize_judge_corrections(
+            parse_judge_response(response), grounding_payload,
+        )
     corrections = _audit_qa_grounding(
         client, grounding_payload, corrections, annotated_image, request_label,
     )

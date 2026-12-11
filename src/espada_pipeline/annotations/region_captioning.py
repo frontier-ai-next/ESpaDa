@@ -62,6 +62,8 @@ def load_region_captioning_source(
     segmentation_root: Path,
     grounding_root: Path,
     input_filenames: dict[str, object],
+    *,
+    include_grounding_alternatives: bool = False,
 ) -> RegionCaptioningSource:
     """Loads selected objects and joins their trusted grounding boxes by ID."""
 
@@ -81,17 +83,29 @@ def load_region_captioning_source(
         str(item["object_id"]): item
         for item in grounding["metadata"]["detections"]
     }
+    suppressed = {}
+    if include_grounding_alternatives:
+        suppressed = {
+            str(item["object_id"]): str(item["label"])
+            for item in grounding["metadata"].get("inventory", [])
+            if item.get("grounding_exclusion_reason") == "nms_overlap"
+        }
     objects: list[dict[str, object]] = []
     for selected in segmentation["selected_objects"]:
         object_id = str(selected["object_id"])
         detection = detections_by_id[object_id]
-        objects.append(
-            {
-                "object_id": object_id,
-                "detected_label": str(detection["label"]),
-                "bbox_xyxy": list(detection["bbox_xyxy"]),
-            }
-        )
+        target = {
+            "object_id": object_id,
+            "detected_label": str(detection["label"]),
+            "bbox_xyxy": list(detection["bbox_xyxy"]),
+        }
+        alternatives = {
+            suppressed[ident] for ident in detection.get("possible_duplicates", [])
+            if ident in suppressed
+        } - {target["detected_label"]}
+        if alternatives:
+            target["grounding_alternative_labels"] = sorted(alternatives)
+        objects.append(target)
     return RegionCaptioningSource(
         relative_scene_dir=relative_scene_dir,
         image_relative_path=str(segmentation["images"][0]),
@@ -169,6 +183,7 @@ def build_region_captioning_artifacts(
     region_caption_objects: dict[str, dict[str, object]] = {}
     manifest_captions: list[dict[str, object]] = []
     label_conflicts: dict[str, str] = {}
+    label_refinements: dict[str, str] = {}
     if not isinstance(preserve_grounding_labels, bool):
         raise ValueError("preserve_grounding_labels must be a boolean")
     for target in source.objects:
@@ -177,11 +192,21 @@ def build_region_captioning_artifacts(
         if preserve_grounding_labels:
             detected = str(target["detected_label"])
             proposed = str(annotation["canonical_class"])
-            if " ".join(detected.casefold().split()) != " ".join(proposed.casefold().split()):
+            supported = {
+                " ".join(label.casefold().split()): label
+                for label in target.get("grounding_alternative_labels", [])
+            }
+            detected_key = " ".join(detected.casefold().split())
+            proposed_key = " ".join(proposed.casefold().split())
+            if proposed_key == detected_key:
+                annotation = {**annotation, "canonical_class": detected}
+            elif proposed_key in supported:
+                label_refinements[object_id] = supported[proposed_key]
+                annotation = {**annotation, "canonical_class": supported[proposed_key]}
+            else:
                 label_conflicts[object_id] = proposed
                 object_attributes[object_id] = {"canonical_class": detected, "attributes": {}}
                 continue
-            annotation = {**annotation, "canonical_class": detected}
         object_attributes[object_id] = {
             "canonical_class": annotation["canonical_class"],
             "attributes": {
@@ -207,6 +232,7 @@ def build_region_captioning_artifacts(
             "images": [source.image_relative_path],
             "objects": object_attributes,
             **({"label_conflicts": label_conflicts} if label_conflicts else {}),
+            **({"grounding_label_refinements": label_refinements} if label_refinements else {}),
         },
         "region_captions": {
             "schema_version": "1.0",
