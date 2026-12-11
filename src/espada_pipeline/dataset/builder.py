@@ -691,6 +691,8 @@ def _save_smolvlm(root: Path, records: dict[str, list[dict]], staging: Path) -> 
     features = Features({"image": Image(), "prompt": Value("string"), "caption": Value("string")})
     data = {}
     for split, rows in records.items():
+        if not rows:
+            continue
         columns = {"image": [], "prompt": [], "caption": []}
         for row in rows:
             image_path = row["images"][0]

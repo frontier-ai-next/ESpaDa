@@ -218,6 +218,26 @@ class DatasetBuilderTest(unittest.TestCase):
             self.assertEqual(row["image"].size, (48, 32))
             self.assertEqual(set(row), {"prompt", "caption", "image"})
 
+    def test_smolvlm_exports_two_groups_when_the_optional_test_split_is_empty(self):
+        from datasets import load_from_disk
+
+        first = self.image("first", 94)
+        second = self.image("second", 65)
+        snapshot = _write(self.root / "snapshot.json", {
+            "examples": [_row("a", "a", [first]), _row("b", "b", [second])],
+        })
+        recipe = _write(self.root / "recipe.json", {
+            "format": "smolvlm", "split_weights": {"train": 8, "validation": 1, "test": 1},
+        })
+        output = self.root / "smolvlm"
+        manifest = build_dataset(snapshot, recipe, output)
+        self.assertEqual(manifest["splits"]["test"], [])
+        self.assertEqual((output / "test.jsonl").read_bytes(), b"")
+        data = load_from_disk(str(output))
+        self.assertEqual({name: len(split) for name, split in data.items()}, {
+            "train": 1, "validation": 1,
+        })
+
     def test_smolvlm_keeps_scene_pixel_coordinates_for_exif_images(self):
         from datasets import load_from_disk
 

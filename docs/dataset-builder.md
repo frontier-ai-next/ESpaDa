@@ -32,7 +32,9 @@ python -m espada_pipeline dataset snapshot.json configs/dataset-multitask.json o
 python -m espada_pipeline dataset snapshot.json configs/dataset-localization.json out/localization
 ```
 
-The localization recipe produces a Hugging Face `DatasetDict` that the project's SmolVLM loader can train on. Install `datasets>=4,<5` and Pillow for this export. The transfer collator consumes one image per item. Temporal and other multi-image rows are recorded with reason `unsupported_media` in SmolVLM exports. Mask targets are recorded with reason `unsupported_target`. Use JSONL for these examples, including mask and ordered frame assets. Each format includes split JSONL files with the legacy three fields and copied, content-addressed media. Manifest rows follow the order of the corresponding JSONL and Hugging Face splits.
+The localization recipe produces a Hugging Face `DatasetDict` that the project's SmolVLM loader can train on. Install `datasets>=4,<5` and Pillow for this export. The transfer collator consumes one image per item. Temporal and other multi-image rows are recorded with reason `unsupported_media` in SmolVLM exports. Mask targets are recorded with reason `unsupported_target`. Use JSONL for these examples, including mask and ordered frame assets. Each format includes split JSONL files with the legacy three fields and copied, content-addressed media. Manifest rows follow the order of the corresponding JSONL and Hugging Face splits. Empty splits remain
+in the manifest and JSONL export. The Hugging Face DatasetDict stores only
+splits with examples.
 
 Scene coordinates use the raw image pixels. Decode the source assets referenced by JSONL with automatic EXIF rotation disabled. For the Hugging Face export, an image with an EXIF orientation is embedded as a lossless PNG of the raw pixel raster so loader rotation cannot move box or point targets.
 
