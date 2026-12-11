@@ -64,7 +64,10 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument('--outputs', help='comma-separated requested recipe outputs')
     from .scene_cli import register_scene
 
+    from .action import register_action
+
     register_scene(subparsers)
+    register_action(subparsers)
     query = subparsers.add_parser('query', help='execute queries against a saved scene')
     query.add_argument('snapshot', type=Path)
     query.add_argument('queries', type=Path)

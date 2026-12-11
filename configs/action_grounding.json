@@ -1,0 +1,26 @@
+{
+  "policy": {
+    "max_crop_side": 768,
+    "jpeg_quality": 94,
+    "ownership_overlap": 0.5,
+    "max_part_area_fraction": 0.95,
+    "near_distance_px": 64.0
+  },
+  "florence": {
+    "model_id": "florence-community/Florence-2-base-ft",
+    "revision": "0b03b6f15a4a211370fb204aee4e7dd48887ea37",
+    "device": "cpu",
+    "cpu_threads": 6,
+    "max_new_tokens": 180,
+    "num_beams": 2
+  },
+  "vlm": {
+    "prompt": "prompts/action_part.txt",
+    "revision": null,
+    "temperature": 0,
+    "request_timeout_seconds": 120,
+    "max_attempts": 2,
+    "retry_backoff_seconds": 1,
+    "max_tokens": 400
+  }
+}

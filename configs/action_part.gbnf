@@ -1,0 +1,6 @@
+root ::= "{" ws "\"observation\"" ws ":" ws (visible | other) ws "," ws "\"reason\"" ws ":" ws string ws "}" ws
+visible ::= "\"visible\"" ws "," ws "\"bbox_1000\"" ws ":" ws "[" ws coordinate ws "," ws coordinate ws "," ws coordinate ws "," ws coordinate ws "]"
+other ::= ("\"not_visible\"" | "\"absent\"" | "\"uncertain\"") ws "," ws "\"bbox_1000\"" ws ":" ws "null"
+coordinate ::= "1000" | [1-9] [0-9]{0,2} | "0"
+string ::= "\"" ([^"\\\x00-\x1F] | "\\" ["\\/bfnrt])+ "\""
+ws ::= [ \t\n\r]*
