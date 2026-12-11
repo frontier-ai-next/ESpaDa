@@ -76,15 +76,42 @@ regressions together.
   episode generated zero tasks. The SmolVLM adapter retains the unrotated
   pixel raster used by annotation coordinates.
 
+## Full-profile follow-up
+
+The Windows integration run used the `full` profile on the public OpenCV
+basketball image and the COCO cats image. Each scene completed all 11 stages,
+including Judge, validation and commit. The run used PyTorch 2.2 CPU and
+compiled MMCV CPU ops, the original SHA-256-verified RAM++, YOLO-World and
+Perspective Fields checkpoints, SAM 2.1 Hiera Tiny and DA3-SMALL. Qwen3.5-0.8B
+generated annotations and a separate Qwen3-VL-2B-Instruct endpoint performed
+Judge review over authenticated loopback. The final rerun reused all 22 stage
+results and all eight exported files retained their hashes.
+
+- RAM++ output matched the official `generate_tag` on two real frames.
+  Production single-frame and two-frame batch tagging returned identical
+  ordered tags.
+- Perspective Fields now uses the upstream image augmenter. The old resize
+  shifted vertical field of view by up to 8.215 degrees on the two checked
+  frames. All six compared parameters match upstream after the change.
+- DA3-SMALL processes independent images in a batch on CPU. The standalone
+  model supplies relative depth. Saved coordinate frames carry that unit and
+  the relation engine omits absolute distances and scale-dependent predicates.
+- Structured VLM decoding checks object and fact references and keeps valid
+  QA when another candidate fails. On token exhaustion the grouped request
+  switches to a smaller schema. The optional grounding-label lock prevented a
+  false `ball` label from replacing the detector's `doorway` label in the
+  same saved image. The final export contains boxes, pointing records and
+  captions. The separate Judge retained zero QA from these frames.
+- The strict query export refused one ambiguous target and produced eight
+  localization examples. Two dataset builds produced identical manifests and
+  JSONL splits. The saved Hugging Face DatasetDict opened with six training
+  rows and two validation rows. An empty optional test split remains in the
+  JSONL and manifest.
+
 ## Remaining runtime checks
 
-The full legacy orchestration and loader paths remain available. On this host,
-the native `full` run stopped at missing `ESPADA_RAM_ROOT` for tagging and
-missing `ESPADA_VLM_MODEL_NAME_1` for captioning. The RAM/YOLO-World/SAM2/depth/camera bundle and
-production generation/Judge endpoints were unavailable for a successful
-end-to-end run. Run `bash docker/run.sh verify-annotation` and then
-`bash docker/run.sh annotate` on the configured CUDA host documented in the
-README. Real RGB-D physical placement and open/closed video events were
-not demonstrated. Video state changes were verified with controlled observed
-endpoint states. The CPU video backend tracks visual regions and can fragment
-tracks at overlaps.
+The CUDA production setup with the study's larger DA3, SAM 2.1, generation
+and Judge models needs its own integration and quality pass. Real RGB-D
+physical placement and open/closed video events were not demonstrated.
+Video state changes were verified with controlled observed endpoint states.
+The CPU video backend tracks visual regions and can fragment tracks at overlaps.
