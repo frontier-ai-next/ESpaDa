@@ -17,7 +17,7 @@ def atomic_write_json(path: Path, value: object, *, normalize: bool = True) -> N
         value = json_compatible(value)
     path.parent.mkdir(parents=True, exist_ok=True)
     file_descriptor, temporary_name = tempfile.mkstemp(
-        prefix=f".{path.name}.",
+        prefix=".espada-",
         suffix=".tmp",
         dir=path.parent,
     )

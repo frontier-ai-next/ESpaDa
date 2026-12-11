@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -17,6 +18,7 @@ from espada_pipeline.configuration.runtime import (
 from espada_pipeline.pipeline.contracts import PipelineSample, StageResult
 from espada_pipeline.pipeline.handlers import ProductionStageHandler
 from espada_pipeline.pipeline.state import PipelineStateStore
+from espada_pipeline.pipeline.storage import atomic_write_json
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -30,6 +32,24 @@ else:
     from espada_pipeline.perception.segmentation import (
         save_segmentation_artifacts,
     )
+
+
+class AtomicArtifactTest(unittest.TestCase):
+    def test_long_artifact_name_keeps_temporary_name_under_path_limit(self) -> None:
+        create_tempfile = tempfile.mkstemp
+
+        def create_checked_tempfile(*, prefix, suffix, dir):
+            if len(str(dir / (prefix + "12345678" + suffix))) >= 260:
+                raise FileNotFoundError("temporary path exceeds the legacy Windows limit")
+            return create_tempfile(prefix=prefix, suffix=suffix, dir=dir)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            path = root / ("a" * (252 - len(str(root)) - 1 - len(".json")) + ".json")
+            self.assertEqual(len(str(path)), 252)
+            with patch("espada_pipeline.pipeline.storage.tempfile.mkstemp", create_checked_tempfile):
+                atomic_write_json(path, {"annotation": 1})
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {"annotation": 1})
 
 
 class PipelineStateStoreTest(unittest.TestCase):
