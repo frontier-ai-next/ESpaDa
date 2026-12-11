@@ -30,7 +30,7 @@ _STAGE_ALGORITHM_VERSIONS = {
     "geometry": 2,
     "general_robotics_vqa": 3,
     "spatial_combined_vqa": 3,
-    "judge": 2,
+    "judge": 3,
 }
 _CHECKPOINTS = {
     "tagging": ("RAM",),

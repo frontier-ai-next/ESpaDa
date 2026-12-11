@@ -212,6 +212,13 @@ class StructuredVqaTests(unittest.TestCase):
         self.assertEqual(result["general_vqa"][0]["qa"]["answer"], "The mug")
         client.complete.assert_called_once()
 
+    def test_qa_rejects_raw_hex_color_values_but_keeps_visible_numbers(self):
+        from espada_pipeline.validation.qa import validate_natural_qa_text
+
+        with self.assertRaisesRegex(ValueError, "exposes technical reference '#FF0000'"):
+            validate_natural_qa_text("Is the ball smaller than the #FF0000 football player?", "Yes", "qa")
+        validate_natural_qa_text("Is the ball next to the player wearing #10?", "Yes", "qa")
+
     def test_caption_regenerates_with_a_shorter_prompt_after_truncation(self):
         client = Mock()
         client.complete.side_effect = [
