@@ -303,8 +303,8 @@ def render_vqa_group_prompt(
         "For non-choice open or yes/no questions, choices is [] and a is the "
         "actual answer, never a letter. Keep q as the stem only; code appends "
         "the labeled choices. "
-        "Use technical IDs only in ids and facts, never in q or a. Do not add "
-        "Markdown or any other keys.\n\n"
+        "Use technical IDs only in ids and facts, never in q or a. Cite only the "
+        "references that support the answer, once each. Do not add Markdown or any other keys.\n\n"
         f"INPUT PAYLOAD\n{payload_text}\n"
     )
 

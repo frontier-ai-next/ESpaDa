@@ -32,15 +32,15 @@ def compact_qa(
             {"type": "array", "items": text, "maxItems": 0},
             {"type": "array", "items": text, "minItems": 4, "maxItems": 4},
         ]},
-        "ids": _reference_array(response_ids),
-        "facts": _reference_array(fact_paths),
+        "ids": _reference_array(response_ids, limit=6),
+        "facts": _reference_array(fact_paths, limit=8),
     })
 
 
-def _reference_array(values: set[str]) -> dict[str, object]:
+def _reference_array(values: set[str], *, limit: int) -> dict[str, object]:
     return {
         "type": "array", "items": {"enum": sorted(values)} if values else TEXT,
-        "minItems": 1, "maxItems": max(1, len(values)),
+        "minItems": 1, "maxItems": max(1, min(len(values), limit)),
     }
 
 

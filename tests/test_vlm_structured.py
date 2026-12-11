@@ -44,6 +44,14 @@ class StructuredVqaTests(unittest.TestCase):
         ])
         self.assertIn(None, region_caption_response_schema()['properties']['visibility']['enum'])
 
+    def test_schema_bounds_references_even_in_a_dense_scene(self):
+        objects = {f"object_{idx}" for idx in range(10)}
+        facts = {f"relations.fact_{idx}" for idx in range(40)}
+        properties = compact_qa(objects, facts)["properties"]
+        self.assertEqual(properties["ids"]["maxItems"], 6)
+        self.assertEqual(properties["facts"]["maxItems"], 8)
+        self.assertEqual(properties["facts"]["items"]["enum"], sorted(facts))
+
     def test_locking_grounding_labels_omits_conflicting_region_semantics(self):
         target = {"object_id": "doorway_0", "detected_label": "doorway"}
         manifest = {
