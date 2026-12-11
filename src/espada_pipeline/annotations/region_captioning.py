@@ -111,6 +111,17 @@ def render_region_captioning_prompt(
     return template.replace("{{OBJECT_METADATA_JSON}}", metadata)
 
 
+def region_caption_response_schema() -> dict[str, object]:
+    """Shares required fields and visibility enums with the response parser."""
+
+    from .structured import object_schema, TEXT
+
+    fields = {key: {'type': ['string', 'null']} for key in _ATTRIBUTE_KEYS}
+    for key, values in _ENUM_VALUES.items():
+        fields[key] = {'enum': [*sorted(values), None]}
+    return object_schema({'canonical_class': TEXT, 'detailed_caption': TEXT, **fields})
+
+
 def parse_region_captioning_response(
     raw_response: str,
     object_id: str,
@@ -146,6 +157,8 @@ def build_region_captioning_artifacts(
     source: RegionCaptioningSource,
     annotations: list[dict[str, object]],
     output_scene_dir: Path,
+    *,
+    preserve_grounding_labels: bool = False,
 ) -> dict[str, object]:
     """Builds sidecars and a rebased enriched scene manifest."""
 
@@ -155,9 +168,20 @@ def build_region_captioning_artifacts(
     object_attributes: dict[str, dict[str, object]] = {}
     region_caption_objects: dict[str, dict[str, object]] = {}
     manifest_captions: list[dict[str, object]] = []
+    label_conflicts: dict[str, str] = {}
+    if not isinstance(preserve_grounding_labels, bool):
+        raise ValueError("preserve_grounding_labels must be a boolean")
     for target in source.objects:
         object_id = str(target["object_id"])
         annotation = annotation_by_id[object_id]
+        if preserve_grounding_labels:
+            detected = str(target["detected_label"])
+            proposed = str(annotation["canonical_class"])
+            if " ".join(detected.casefold().split()) != " ".join(proposed.casefold().split()):
+                label_conflicts[object_id] = proposed
+                object_attributes[object_id] = {"canonical_class": detected, "attributes": {}}
+                continue
+            annotation = {**annotation, "canonical_class": detected}
         object_attributes[object_id] = {
             "canonical_class": annotation["canonical_class"],
             "attributes": {
@@ -182,6 +206,7 @@ def build_region_captioning_artifacts(
             "schema_version": "1.0",
             "images": [source.image_relative_path],
             "objects": object_attributes,
+            **({"label_conflicts": label_conflicts} if label_conflicts else {}),
         },
         "region_captions": {
             "schema_version": "1.0",

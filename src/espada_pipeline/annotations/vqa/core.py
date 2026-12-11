@@ -7,10 +7,12 @@ import json
 import logging
 from pathlib import Path
 
+from ...validation.pointing import COORDINATE
 from ...validation.qa import (
     CHOICE_LABEL_PATTERN, validate_natural_qa_text,
 )
-from ..vlm_client import VlmClient
+from ..vlm_client import VlmClient, VlmOutputTruncated
+from ..structured import TEXT, compact_qa, object_schema, qa_family
 from .specs import (
     GENERAL_CAPTION_QUESTION,
     TASK_SPECS,
@@ -385,19 +387,26 @@ def generate_task_annotation(
             "Keep q as the stem only; code appends the labeled choices. "
             "Use technical IDs only in ids and facts."
         )
+    if task.response_kind == 'qa_array':
+        response_schema = qa_family(compact_qa(*_qa_references(metadata)))
+    else:
+        response_schema = object_schema({'answer': TEXT})
     user_prompt = base_user_prompt
     system_prompt = prompts["system"] if task.use_system_prompt else None
     for attempt in range(1, max_validation_attempts + 1):
-        raw_response = client.complete(
-            system_prompt,
-            user_prompt,
-            image_bytes,
-            request_label,
-        )
+        raw_response = ""
         try:
+            raw_response = client.complete(
+                system_prompt,
+                user_prompt,
+                image_bytes,
+                request_label,
+                response_schema=response_schema,
+            )
             if task.response_kind == "qa_array":
                 raw_response = _repair_choice_items(
                     client, raw_response, metadata, image_bytes, request_label,
+                    task_name=task.name,
                 )
             return parse_task_response(
                 raw_response,
@@ -443,18 +452,24 @@ def generate_vqa_group_annotation(
     if max_validation_attempts <= 0:
         raise ValueError("maximum validation attempts must be positive")
     base_user_prompt = render_vqa_group_prompt(prompts, group, metadata)
+    response_schema = object_schema(dict.fromkeys(
+        group.task_names, qa_family(compact_qa(*_qa_references(metadata))),
+    ))
     user_prompt = base_user_prompt
     for attempt in range(1, max_validation_attempts + 1):
-        raw_response = client.complete(
-            prompts["system"],
-            user_prompt,
-            image_bytes,
-            request_label,
-            json_object_on_truncation=True,
-        )
+        raw_response = ""
         try:
+            raw_response = client.complete(
+                prompts["system"],
+                user_prompt,
+                image_bytes,
+                request_label,
+                json_object_on_truncation=True,
+                response_schema=response_schema,
+            )
             raw_response = _repair_choice_items(
                 client, raw_response, metadata, image_bytes, request_label,
+                expected_groups=group.task_names,
             )
             return parse_vqa_group_response(
                 raw_response,
@@ -485,20 +500,53 @@ def generate_vqa_group_annotation(
     raise RuntimeError("VQA group validation loop ended unexpectedly")
 
 
+def _qa_references(metadata: dict[str, object]) -> tuple[set[str], set[str]]:
+    """Lists metadata paths that may supply answer facts for compact QA."""
+
+    objects = metadata['objects']
+    graph = metadata['spatial_graph']
+    paths = {
+        item['path'] for kind in ('relations', 'metric_information')
+        for item in graph[kind]
+    }
+    for ident, value in objects.items():
+        prefix = f'objects.{ident}'
+        paths.update(
+            f'{prefix}.{key}' for key in ('canonical_class', 'region_caption', 'point_2d')
+            if value.get(key) is not None
+        )
+        paths.update(
+            f'{prefix}.attributes.{key}' for key, entry in value['attributes'].items()
+            if entry is not None
+        )
+    return set(objects), paths
+
+
 def _repair_choice_items(
     client: VlmClient,
     raw_response: str,
     metadata: dict[str, object],
     image_bytes: bytes,
     request_label: str | None,
+    *,
+    expected_groups: tuple[str, ...] | None = None,
+    task_name: str | None = None,
 ) -> str:
-    """Reviews individual choice questions and repairs known defects."""
+    """Reviews at most the configured number of items from valid task containers."""
 
     parsed = json.loads(_without_code_fence(raw_response))
-    groups = parsed.values() if isinstance(parsed, dict) else [parsed]
-    for items in groups:
-        if not isinstance(items, list):
-            continue
+    if expected_groups is not None:
+        if not isinstance(parsed, dict) or set(parsed) != set(expected_groups):
+            raise ValueError('grouped VQA response must contain the exact requested family keys')
+        groups = [(family, parsed[family]) for family in expected_groups]
+    else:
+        groups = [(task_name, parsed)]
+    if any(not isinstance(items, list) or len(items) > 5 for _, items in groups):
+        raise ValueError('compact VQA response must contain at most 5 items per family')
+    ids, facts = _qa_references(metadata)
+    schema = {'anyOf': [compact_qa(ids, facts), {'type': 'null'}]}
+    seen_stems: set[str] = set()
+    for family, items in groups:
         rejected = []
         for index, item in enumerate(items):
             required = {"q", "a", "ids", "facts"}
@@ -580,29 +628,20 @@ def _repair_choice_items(
                 f"{json.dumps(metadata['objects'], ensure_ascii=False)}\n"
                 f"SPATIAL FACTS: {json.dumps(spatial_facts)}"
             )
-            response = client.complete(
-                "Return only one JSON object with exactly the keys q, a, "
-                "choices, ids, facts, or JSON null. Do not include "
-                "explanations, reasoning, Markdown or code fences. Follow "
-                "the supplied evidence and preservation requirements; "
-                "return null when they cannot be satisfied.",
-                prompt, image_bytes, request_label,
-            )
-            corrected = json.loads(_without_code_fence(response))
-            if corrected is None:
-                rejected.append(index)
-                LOGGER.warning(
-                    "QA omitted after review: image=%s index=%d reason=%s",
-                    metadata["image_path"], index, problem,
-                )
-                continue
-            if not isinstance(corrected, dict) or not {
-                "q", "a", "ids", "facts",
-            } <= set(corrected):
-                raise ValueError(
-                    "QA review must return a compact item or null"
-                )
             try:
+                response = client.complete(
+                    "Return only one JSON object with exactly the keys q, a, "
+                    "choices, ids, facts, or JSON null. Do not include "
+                    "explanations, reasoning, Markdown or code fences. Follow "
+                    "the supplied evidence and preservation requirements; "
+                    "return null when they cannot be satisfied.",
+                    prompt, image_bytes, request_label, response_schema=schema,
+                )
+                corrected = json.loads(_without_code_fence(response))
+                if corrected is None:
+                    raise ValueError(problem)
+                if not isinstance(corrected, dict) or not required <= set(corrected):
+                    raise ValueError("QA review must return a compact item or null")
                 question, answer = _compact_qa_text(corrected)
                 validate_natural_qa_text(question, answer, "reviewed QA")
             except ValueError as error:
@@ -615,7 +654,99 @@ def _repair_choice_items(
                 items[index] = corrected
         for index in reversed(rejected):
             del items[index]
+        if client.config.structured_output:
+            items[:] = _filter_structured_qa(
+                items, metadata, ids, facts, family, seen_stems=seen_stems,
+            )
     return json.dumps(parsed, ensure_ascii=False)
+
+
+def _filter_structured_qa(
+    items: list[object], metadata: dict[str, object], object_ids: set[str],
+    fact_paths: set[str], family: str | None, *,
+    seen_stems: set[str] | None = None,
+) -> list[dict[str, object]]:
+    """Keeps grounded references and unique stems after model decoding."""
+
+    seen = set() if seen_stems is None else seen_stems
+    accepted = []
+    commands = {'point', 'find', 'locate', 'name', 'identify', 'count', 'choose'}
+    requires_spatial_evidence = family in {
+        'spatial_reasoning_qa', 'combined_pointing_spatial_reasoning_qa',
+    }
+    graph = metadata['spatial_graph']
+    spatial_paths = {
+        item['path'] for kind in ('relations', 'metric_information')
+        for item in graph[kind]
+    }
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        question = item.get('q')
+        if not isinstance(question, str) or not question.strip():
+            continue
+        stem = ' '.join(question.casefold().split())
+        if stem in seen or ('?' not in stem and stem.split()[0] not in commands):
+            continue
+        if not all(
+            isinstance(item.get(key), list) and item[key]
+            and all(isinstance(entry, str) and entry in allowed for entry in item[key])
+            for key, allowed in (('ids', object_ids), ('facts', fact_paths))
+        ):
+            LOGGER.warning(
+                'QA omitted with unknown provenance: image=%s', metadata['image_path'],
+            )
+            continue
+        try:
+            natural_question, answer = _compact_qa_text(item)
+            validate_natural_qa_text(natural_question, answer, "qa")
+        except ValueError as error:
+            LOGGER.warning(
+                "QA omitted after validation: image=%s reason=%s",
+                metadata["image_path"], error,
+            )
+            continue
+        citations = list(dict.fromkeys(item['ids']))
+        if any(path.startswith('objects.') and not any(
+            path.startswith(f'objects.{ident}.') for ident in citations
+        ) for path in item['facts']):
+            continue
+        if requires_spatial_evidence and spatial_paths.isdisjoint(item['facts']):
+            LOGGER.warning(
+                'QA omitted without spatial evidence: image=%s', metadata['image_path'],
+            )
+            continue
+        if not _has_trusted_points(item, metadata['objects'], family):
+            LOGGER.warning(
+                'QA omitted with unbound point: image=%s', metadata['image_path'],
+            )
+            continue
+        seen.add(stem)
+        accepted.append({
+            **item, 'ids': citations, 'facts': list(dict.fromkeys(item['facts'])),
+        })
+    return accepted
+
+
+def _has_trusted_points(
+    item: dict[str, object], objects: dict[str, dict[str, object]], family: str | None,
+) -> bool:
+    choices = item.get('choices', [])
+    if not isinstance(choices, list):
+        return False
+    fragments = [item['q'], item.get('a'), *choices]
+    coordinates = [
+        (float(x), float(y))
+        for value in fragments if isinstance(value, str)
+        for x, y in COORDINATE.findall(value)
+    ]
+    if not coordinates:
+        return family != 'combined_pointing_spatial_reasoning_qa'
+    trusted = {
+        tuple(objects[ident]['point_2d']) for ident in item['ids']
+        if objects[ident].get('point_2d') is not None
+    }
+    return set(coordinates) <= trusted
 
 
 def _regeneration_prompt(
@@ -634,6 +765,12 @@ def _regeneration_prompt(
         "The previous response was rejected by output validation for this "
         f"reason: {validation_error}\n"
     )
+    if isinstance(validation_error, VlmOutputTruncated):
+        return (
+            f"{feedback}"
+            "Return the complete JSON in a shorter response. Use concise "
+            "sentences, omit marginal details, and avoid repetition."
+        )
     if captioning:
         return (
             f"{feedback}"

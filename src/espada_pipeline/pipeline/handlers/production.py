@@ -751,6 +751,7 @@ class ProductionStageHandler(StageHandler):
             source,
             annotations,
             output_scene_dir,
+            preserve_grounding_labels=values.get("preserve_grounding_labels", False),
         )
         region_artifacts = self._artifact_values("region_captioning")
         output_filenames = {
@@ -804,7 +805,9 @@ class ProductionStageHandler(StageHandler):
     ) -> dict[str, object]:
         """Executes and validates one independently labeled object request."""
 
-        from ...annotations.region_captioning import parse_region_captioning_response
+        from ...annotations.region_captioning import (
+            parse_region_captioning_response, region_caption_response_schema,
+        )
 
         client, prompt, image_bytes, object_id, request_label = request
         response = client.complete(
@@ -812,6 +815,7 @@ class ProductionStageHandler(StageHandler):
             prompt,
             image_bytes,
             request_label,
+            response_schema=region_caption_response_schema(),
         )
         return parse_region_captioning_response(response, object_id)
 
@@ -975,10 +979,15 @@ class ProductionStageHandler(StageHandler):
             qa_count=int(values["qa_count"]),
         )
         payload = prepare_judge_payload(source, metadata, generated)
+        payload["preserve_grounding_labels"] = self.config["region_captioning"].get(
+            "preserve_grounding_labels", False,
+        )
         prompt = render_judge_prompt(
             self._prompt("judge_prompt", str(values["prompt_path"])),
             payload,
         )
+        if payload["preserve_grounding_labels"]:
+            prompt += "\nKeep the supplied object classes unchanged."
         quality = int(values["annotated_image_jpeg_quality"])
         response = request_judge_response(
             self._vlm_client("judge_client", values, "ESPADA_JUDGE_VLM"),

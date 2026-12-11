@@ -6,9 +6,11 @@ import json
 import logging
 from pathlib import Path
 
+from ..validation.pointing import COORDINATE
 from ..validation.qa import (
     validate_natural_qa_field, validate_natural_qa_text,
 )
+from .structured import object_schema, TEXT
 from .vlm_client import VlmClient
 from .vqa import SceneSource
 
@@ -175,11 +177,13 @@ def request_judge_response(
 ) -> str:
     """Requests Judge edits and optionally audits final QA for release."""
 
+    response_schema = _judge_response_schema(grounding_payload)
     response = client.complete_with_images(
         system_prompt=None,
         user_prompt=prompt,
         images=[annotated_image],
         request_label=request_label,
+        response_schema=response_schema,
     )
     if grounding_payload is None:
         return response
@@ -192,6 +196,34 @@ def request_judge_response(
     return json.dumps(corrections, ensure_ascii=False)
 
 
+def _judge_response_schema(payload: dict[str, object] | None) -> dict[str, object] | None:
+    if payload is None:
+        return None
+    object_fields = PERMITTED_OBJECT_FIELDS
+    if payload.get("preserve_grounding_labels", False):
+        object_fields = object_fields - {"canonical_class"}
+    object_patch = object_schema(
+        dict.fromkeys(sorted(object_fields), TEXT), require_all=False,
+    )
+    qa_patch = object_schema(
+        {**dict.fromkeys(sorted(PERMITTED_QA_FIELDS), TEXT), 'discard': {'type': 'boolean'}},
+        require_all=False,
+    )
+    categories = {
+        family: object_schema(
+            {str(index): qa_patch for index, _ in enumerate(payload['qa'][family])},
+            require_all=False,
+        )
+        for family in QA_CATEGORY_LAYOUT_KEYS
+    }
+    return object_schema({
+        'object_corrections': object_schema(
+            dict.fromkeys(payload['object_annotations'], object_patch), require_all=False,
+        ),
+        'qa_corrections': object_schema(categories),
+    })
+
+
 def _audit_qa_grounding(
     client: VlmClient,
     payload: dict[str, object],
@@ -201,6 +233,7 @@ def _audit_qa_grounding(
 ) -> dict[str, object]:
     """Discards final QA that fail an independent image-grounded review."""
 
+    structured = client.config.structured_output
     questions = {}
     for category, items in payload["qa"].items():
         edits = corrections["qa_corrections"][category]
@@ -217,6 +250,9 @@ def _audit_qa_grounding(
                 validate_natural_qa_text(
                     item["question"], item["answer"], "final QA audit",
                 )
+                original = items[int(index)]
+                if structured and _changed_trusted_point(original['qa'], item):
+                    raise ValueError('Judge edit changed a trusted point')
             except ValueError as error:
                 edits[index] = {"discard": True}
                 del questions[category][index]
@@ -225,13 +261,43 @@ def _audit_qa_grounding(
                     "%s[%s] reason=%s",
                     request_label, category, index, error,
                 )
+            else:
+                if structured:
+                    item['provenance'] = original.get('provenance', {})
+    if not any(questions.values()):
+        return corrections
+    allowed = {'ok', 'transitive', 'leakage', 'choices', 'ambiguous'}
+    status_names = 'ok, transitive, leakage, choices, ambiguous'
+    evidence_instruction = (
+        'Do NOT review or reject supplied geometry, coordinates, distances, metric '
+        'comparisons or object classes. They were already reviewed against separate '
+        'trusted metadata that you do not have. Mere duplicate questions are also ok '
+        'for this check.\n'
+    )
+    if structured:
+        allowed.add('unsupported')
+        status_names += ', unsupported'
+        evidence_instruction = (
+            'Use unsupported if the answer mentions an unselected object or claims an '
+            'attribute, interaction, or relation that the question’s cited facts do not '
+            'establish. Compare its provenance with the supplied object and spatial records. Visible '
+            'objects are not automatically among the selected objects. Do not mark '
+            'unsupported for harmless contextual scenery in a question stem. Do not derive '
+            'geometry from the image to replace the supplied relations.\n'
+            f'SELECTED OBJECTS: {json.dumps(payload["object_annotations"], ensure_ascii=False)}\n'
+            f'RELATIONS: {json.dumps(payload["spatial_relations"], ensure_ascii=False)}\n'
+            f'METRICS: {json.dumps(payload["metric_information"], ensure_ascii=False)}\n'
+        )
+    audit_schema = object_schema({
+        category: object_schema(dict.fromkeys(items, {'enum': sorted(allowed)}))
+        for category, items in questions.items()
+    })
     audit = client.complete_with_images(
         system_prompt=None,
         user_prompt=(
             "Classify EVERY question ONLY for these dataset defects. "
             "Return JSON with exactly the same category and index keys as "
-            "QUESTIONS, replacing each item by ONE status string: ok, "
-            "transitive, leakage, choices, ambiguous. Example: "
+            f"QUESTIONS, replacing each item by ONE status string: {status_names}. Example: "
             '{"general_vqa":{"0":"ok","1":"choices"}}. '
             "No explanations, no rewrites, no other fields. Use ok unless "
             "one of these specific defects is present.\n"
@@ -256,20 +322,17 @@ def _audit_qa_grounding(
             "ambiguous: the target cannot be uniquely identified without "
             "using the queried attribute, or material is requested for "
             "a multi-material device without naming a specific component.\n"
-            "Otherwise use ok. Do NOT review or reject supplied geometry, "
-            "coordinates, distances, metric comparisons or object classes. "
-            "They were already reviewed against separate trusted metadata "
-            "that you do not have. Mere duplicate questions are also ok "
-            "for this check.\n"
+            "Otherwise use ok. "
+            f"{evidence_instruction}"
             f"QUESTIONS: {json.dumps(questions, ensure_ascii=False)}"
         ),
         images=[annotated_image],
         request_label=f"grounding:{request_label}",
+        response_schema=audit_schema,
     )
     statuses = parse_judge_response(audit)
     if set(statuses) != set(questions):
         raise ValueError("QA audit must classify every category")
-    allowed = {"ok", "transitive", "leakage", "choices", "ambiguous"}
     for category, items in questions.items():
         reviewed = statuses[category]
         if not isinstance(reviewed, dict) or set(reviewed) != set(items):
@@ -286,6 +349,18 @@ def _audit_qa_grounding(
                 request_label, category, index, status,
             )
     return corrections
+
+
+def _changed_trusted_point(
+    source: dict[str, str], corrected: dict[str, str],
+) -> bool:
+    """Detects added, removed, or moved points after evidence validation."""
+
+    def coordinates(value):
+        return [(float(x), float(y)) for x, y in COORDINATE.findall(value)]
+
+    return any(coordinates(source[field]) != coordinates(corrected[field])
+               for field in ('question', 'answer'))
 
 
 def parse_judge_response(raw_response: str) -> dict[str, object]:
@@ -336,6 +411,9 @@ def normalize_judge_corrections(
             )
             continue
         for field, value in fields.items():
+            if field == "canonical_class" and payload.get("preserve_grounding_labels", False):
+                normalization_notes.append(f"grounding class retained for {object_id}")
+                continue
             try:
                 _validate_object_corrections(
                     {object_id: {field: value}},
