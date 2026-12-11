@@ -91,6 +91,36 @@ def prepare(cache, config):
         prepared.rename(cache)
 
 
+def make_collator(processor, caption_prompt, max_sequence_length):
+    """Build the shared SmolVLM collator for checking and training."""
+    def collate(rows):
+        images, prompts, conversations = [], [], []
+        for row in rows:
+            user = [{"role": "user", "content": [
+                {"type": "image"}, {"type": "text", "text": row.get("prompt") or caption_prompt},
+            ]}]
+            answer = {"role": "assistant", "content": [{"type": "text", "text": row["caption"]}]}
+            images.append([row["image"]])
+            prompts.append(processor.apply_chat_template(user, tokenize=False, add_generation_prompt=True))
+            conversations.append(processor.apply_chat_template(user + [answer], tokenize=False))
+        batch = processor(text=conversations, images=images, padding=True,
+                          add_special_tokens=False, return_tensors="pt")
+        prompt_ids = processor(text=prompts, images=images, add_special_tokens=False)["input_ids"]
+        if batch["input_ids"].shape[1] > max_sequence_length:
+            raise ValueError(f"Example exceeds max_sequence_length={max_sequence_length}")
+        labels = batch["input_ids"].clone().masked_fill(batch["attention_mask"] == 0, -100)
+        for i, prefix in enumerate(prompt_ids):
+            full = batch["input_ids"][i, :len(prefix)].tolist()
+            common = next((j for j, (a, b) in enumerate(zip(prefix, full)) if a != b), len(prefix))
+            if common < len(prefix) - 1 or common >= int(batch["attention_mask"][i].sum()):
+                raise ValueError("Could not isolate assistant response from prompt")
+            labels[i, :common] = -100
+        batch["labels"] = labels
+        return batch
+
+    return collate
+
+
 def train(cache, output, config, progress_path=None):
     import torch
     from peft import LoraConfig, get_peft_model
@@ -117,30 +147,7 @@ def train(cache, output, config, progress_path=None):
         raise RuntimeError(f"No SmolVLM linear layers found for {missing}")
     model = get_peft_model(model, LoraConfig(target_modules=targets, **config["lora"]))
 
-    def collate(rows):
-        images, prompts, conversations = [], [], []
-        for row in rows:
-            user = [{"role": "user", "content": [
-                {"type": "image"}, {"type": "text", "text": row.get("prompt") or config["caption_prompt"]},
-            ]}]
-            answer = {"role": "assistant", "content": [{"type": "text", "text": row["caption"]}]}
-            images.append([row["image"]])
-            prompts.append(processor.apply_chat_template(user, tokenize=False, add_generation_prompt=True))
-            conversations.append(processor.apply_chat_template(user + [answer], tokenize=False))
-        batch = processor(text=conversations, images=images, padding=True,
-                          add_special_tokens=False, return_tensors="pt")
-        prompt_ids = processor(text=prompts, images=images, add_special_tokens=False)["input_ids"]
-        if batch["input_ids"].shape[1] > model_config["max_sequence_length"]:
-            raise ValueError(f"Example exceeds max_sequence_length={model_config['max_sequence_length']}")
-        labels = batch["input_ids"].clone().masked_fill(batch["attention_mask"] == 0, -100)
-        for i, prefix in enumerate(prompt_ids):
-            full = batch["input_ids"][i, :len(prefix)].tolist()
-            common = next((j for j, (a, b) in enumerate(zip(prefix, full)) if a != b), len(prefix))
-            if common < len(prefix) - 1 or common >= int(batch["attention_mask"][i].sum()):
-                raise ValueError("Could not isolate assistant response from prompt")
-            labels[i, :common] = -100
-        batch["labels"] = labels
-        return batch
+    collate = make_collator(processor, config["caption_prompt"], model_config["max_sequence_length"])
 
     class NotebookProgress(TrainerCallback):
         def __init__(self):
@@ -177,8 +184,29 @@ def train(cache, output, config, progress_path=None):
     if trainer.is_world_process_zero():
         (output / "run_config.json").write_text(json.dumps({
             "base_model": model_path, "world_size": args.world_size, "lora": config["lora"],
-            "data": json.loads((cache / "provenance.json").read_text()), "training": args.to_dict(),
+            "data": json.loads((cache / "provenance.json").read_text(encoding="utf-8")), "training": args.to_dict(),
         }, indent=2))
+
+
+def check_batch(cache, processor_path, config, split, batch_size):
+    """Run the actual training collator on exported examples without loading model weights."""
+    from transformers import AutoProcessor
+
+    dataset = load_from_disk(str(cache))
+    if split not in dataset or not len(dataset[split]) or batch_size < 1:
+        raise ValueError(f"{split}: expected a non-empty split and a positive batch size")
+    model_config = config["model"]
+    if processor_path is None:
+        processor_path = snapshot_download(
+            model_config["repo_id"], revision=model_config["revision"],
+            allow_patterns=["*.json", "*.jinja", "*.txt"],
+        )
+    processor = AutoProcessor.from_pretrained(processor_path)
+    processor.tokenizer.padding_side = "right"
+    collate = make_collator(processor, config["caption_prompt"], model_config["max_sequence_length"])
+    rows = dataset[split]
+    result = collate([rows[i] for i in range(min(batch_size, len(rows)))])
+    print(json.dumps({key: list(value.shape) for key, value in result.items()}))
 
 
 def merge(output, merged, config):
@@ -198,17 +226,22 @@ def merge(output, merged, config):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("prepare", "train", "merge"))
+    parser.add_argument("action", choices=("prepare", "train", "merge", "check-batch"))
     parser.add_argument("--cache", type=Path)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--merged", type=Path)
     parser.add_argument("--progress-file", type=Path)
+    parser.add_argument("--processor", type=Path, help="Pinned processor files for check-batch")
+    parser.add_argument("--split", default="train")
+    parser.add_argument("--batch-size", type=int, default=2)
     parser.add_argument("--config", type=Path, required=True)
     args = parser.parse_args()
-    config = json.loads(args.config.read_text())
+    config = json.loads(args.config.read_text(encoding="utf-8"))
     if args.action == "prepare":
         prepare(args.cache, config["data"])
     elif args.action == "train":
         train(args.cache, args.output, config, args.progress_file)
+    elif args.action == "check-batch":
+        check_batch(args.cache, args.processor, config, args.split, args.batch_size)
     else:
         merge(args.output, args.merged, config)

@@ -46,6 +46,12 @@ def main(arguments: list[str] | None = None) -> int:
             return run_action(options)
         if options.command == 'video':
             return options.video_handler(options)
+        if options.command == 'dataset':
+            from ..dataset.builder import build_dataset
+
+            manifest = build_dataset(options.snapshot, options.recipe, options.output)
+            print(json.dumps(manifest['counts'], sort_keys=True))
+            return 0
         if options.command == 'refine':
             from ..scene.refinement import refine
 

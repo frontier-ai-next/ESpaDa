@@ -77,6 +77,20 @@ Each accepted frame has its own folder under `ESpaDa-Ego-Dataset/shard_*/image_*
 
 For a native installation or a CPU-only configuration check, see the [native setup guide](docs/native-install.md). The [CI workflow](.github/workflows/checks.yml) covers configuration, state recovery, data conversion and notebook checks.
 
+## Saved scenes and targeted datasets
+
+Use `espada run --profile 2d` for image localization, or `--profile spatial`
+for image-plane qualitative relations. The default `full` profile retains the
+original Judge-approved export. See [execution recipes](docs/recipes.md) and
+[scene storage and review](docs/scene-store.md) to start.
+
+Saved revisions support [executable queries](docs/query-engine.md) and
+[action grounding](docs/action-grounding.md). [Short video episodes](docs/video.md)
+store tracking evidence and ordered training frames. The
+[dataset builder](docs/dataset-builder.md) selects from saved revisions and
+episodes using a separate recipe. The [roadmap](docs/roadmap.md) records
+integration and acceptance checks.
+
 ## License
 
 Apache License 2.0 (`Apache-2.0`) applies only to original code written by the ESpaDa team, including the annotation pipeline, scripts and VLM-to-VLA notebook code. [Full license text](LICENSE)
