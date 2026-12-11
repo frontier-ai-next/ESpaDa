@@ -6,7 +6,6 @@ import time
 from pathlib import Path
 from types import MethodType
 
-import cv2
 import numpy as np
 import torch
 from PIL import Image
@@ -337,11 +336,7 @@ class PerspectiveFieldsEstimator:
         model_image = (
             rgb if self.model.input_format == "RGB" else rgb[:, :, ::-1]
         )
-        resized = cv2.resize(
-            np.ascontiguousarray(model_image),
-            (self.model.aug.new_w, self.model.aug.new_h),
-            interpolation=cv2.INTER_LINEAR,
-        )
+        resized = self.model.aug.apply_image(model_image)
         tensor = torch.from_numpy(
             np.ascontiguousarray(resized.transpose(2, 0, 1))
         ).unsqueeze(0)
