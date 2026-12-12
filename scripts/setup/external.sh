@@ -156,6 +156,24 @@ verify_weight() {
     [[ -s "$path" ]] && [[ "$(sha256sum -- "$path" | cut -d' ' -f1)" == "$digest" ]]
 }
 
+download_with_curl() {
+    local url="$1" temp="$2" status=0 http_status
+    local options=(--fail --location --silent --show-error --retry 3 --retry-delay 2)
+
+    if [[ -s "$temp" ]]; then
+        http_status=$(curl "${options[@]}" --continue-at - \
+            --write-out '%{http_code}' --output "$temp" "$url") || status=$?
+
+        # curl rejects an ignored Range before appending bytes (error 33).
+        # An unsatisfiable range can also mean the partial file is oversized.
+        if [[ "$status" != 33 && "$http_status" != 416 ]]; then
+            return "$status"
+        fi
+        info "Server rejected the requested range. Retrying from the beginning."
+    fi
+    curl "${options[@]}" --output "$temp" "$url"
+}
+
 download_file() {
     local relative_path="$1"
     local url="$2" digest="$3"
@@ -171,17 +189,18 @@ download_file() {
     fi
 
     mkdir -p "${target%/*}"
-    rm -f "$temp"
-
-    if [[ "$DOWNLOADER" == "curl" ]]; then
-        curl --fail --location --silent --show-error \
-            --retry 3 --retry-delay 2 \
-            --output "$temp" "$url" \
-            || error "Failed to download ${relative_path}."
-    else
-        wget -q --tries=3 --timeout=30 \
-            --output-document="$temp" "$url" \
-            || error "Failed to download ${relative_path}."
+    if [[ -L "$temp" || ( -e "$temp" && ! -f "$temp" ) ]]; then
+        error "Checkpoint partial path is not a regular file: $temp. Move it aside and rerun setup."
+    fi
+    if ! verify_weight "$temp" "$digest"; then
+        if [[ "$DOWNLOADER" == "curl" ]]; then
+            download_with_curl "$url" "$temp" \
+                || error "Failed to download ${relative_path}. Rerun setup to resume."
+        else
+            wget -q --continue --tries=3 --timeout=30 \
+                --output-document="$temp" "$url" \
+                || error "Failed to download ${relative_path}. Rerun setup to resume."
+        fi
     fi
 
     if ! verify_weight "$temp" "$digest"; then
@@ -237,10 +256,12 @@ main() {
     success "External dependencies setup completed successfully."
 }
 
-if [[ "${1:-}" == "--check" ]]; then
-    shift
-    resolve_project_root "$@"
-    validate
-else
-    main "$@"
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    if [[ "${1:-}" == "--check" ]]; then
+        shift
+        resolve_project_root "$@"
+        validate
+    else
+        main "$@"
+    fi
 fi

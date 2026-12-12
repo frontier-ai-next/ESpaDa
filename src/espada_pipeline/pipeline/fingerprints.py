@@ -22,6 +22,16 @@ _STAGE_SECTIONS = {
     "general_captioning": ("vlm_inference",),
     "judge": ("vlm_judge",),
 }
+_STAGE_ALGORITHM_VERSIONS = {
+    "scene_tasks": 3,
+    "opencv_grounding": 2,
+    "segmentation": 2,
+    "attributes": 3,
+    "geometry": 2,
+    "general_robotics_vqa": 3,
+    "spatial_combined_vqa": 3,
+    "judge": 3,
+}
 _CHECKPOINTS = {
     "tagging": ("RAM",),
     "grounding": ("YOLO_WORLD",),
@@ -92,7 +102,9 @@ def stage_configurations(root, config, data, stages) -> tuple[dict, set]:
             if checkpoint and Path(checkpoint).is_file():
                 settings[name] = file_digest(Path(checkpoint))
         signatures[stage] = digest_json({
-            "algorithm": {'scene_tasks': 3, 'opencv_grounding': 2, 'attributes': 2}.get(stage, 1), "configuration": settings, "prompts": prompts,
+            "algorithm": _STAGE_ALGORITHM_VERSIONS.get(stage, 1),
+            "configuration": settings,
+            "prompts": prompts,
             "model_revision": revisions.get(stage),
             "artifacts": data.get("artifacts", {}),
             "layout": data.get("final_dataset", {}) if stage in {"validation", "commit"} else {},

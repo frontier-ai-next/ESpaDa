@@ -6,7 +6,6 @@ import time
 from pathlib import Path
 from types import MethodType
 
-import cv2
 import numpy as np
 import torch
 from PIL import Image
@@ -20,7 +19,7 @@ from ..object_filtering import (
 )
 
 from ...dataset.io import save_ply, stage_directory, write_json
-from ..model_runtime import GpuTimer
+from ..model_runtime import GpuTimer, install_torch_compiler_compatibility
 from ...scene.inventory import build_inventory, localization_question
 from ..pointing import (
     add_mask_padding,
@@ -142,7 +141,7 @@ def deproject_depth(
     depth: np.ndarray,
     intrinsics: np.ndarray,
 ) -> np.ndarray:
-    """Back-projects metric depth into OpenCV camera coordinates."""
+    """Back-projects depth into OpenCV camera coordinates in the input units."""
 
     height, width = depth.shape
     focal_x, focal_y = float(intrinsics[0, 0]), float(intrinsics[1, 1])
@@ -201,6 +200,7 @@ class Sam2Segmenter:
         use_amp: bool,
         device: torch.device,
     ) -> None:
+        install_torch_compiler_compatibility()
         from transformers import Sam2Model, Sam2Processor
 
         self.device = device
@@ -337,11 +337,7 @@ class PerspectiveFieldsEstimator:
         model_image = (
             rgb if self.model.input_format == "RGB" else rgb[:, :, ::-1]
         )
-        resized = cv2.resize(
-            np.ascontiguousarray(model_image),
-            (self.model.aug.new_w, self.model.aug.new_h),
-            interpolation=cv2.INTER_LINEAR,
-        )
+        resized = self.model.aug.apply_image(model_image)
         tensor = torch.from_numpy(
             np.ascontiguousarray(resized.transpose(2, 0, 1))
         ).unsqueeze(0)
@@ -642,8 +638,10 @@ def _da3_sky_regions_per_sample(
 def _install_da3_independent_batching(model: object) -> None:
     """Installs per-image DA3 postprocessing for a true batch dimension."""
 
-    nested = model.model
-    for branch in (nested.da3, nested.da3_metric):
+    network = model.model
+    has_metric_branch = hasattr(network, "da3_metric")
+    branches = (network.da3, network.da3_metric) if has_metric_branch else (network,)
+    for branch in branches:
         branch._espada_original_mono_sky = (
             branch._process_mono_sky_estimation
         )
@@ -651,25 +649,27 @@ def _install_da3_independent_batching(model: object) -> None:
             _da3_mono_sky_per_sample,
             branch,
         )
-    nested._espada_original_metric_scaling = nested._apply_metric_scaling
-    nested._espada_original_depth_alignment = nested._apply_depth_alignment
-    nested._espada_original_sky_regions = nested._handle_sky_regions
-    nested._apply_metric_scaling = MethodType(
+    if not has_metric_branch:
+        return
+    network._espada_original_metric_scaling = network._apply_metric_scaling
+    network._espada_original_depth_alignment = network._apply_depth_alignment
+    network._espada_original_sky_regions = network._handle_sky_regions
+    network._apply_metric_scaling = MethodType(
         _da3_metric_scaling_per_sample,
-        nested,
+        network,
     )
-    nested._apply_depth_alignment = MethodType(
+    network._apply_depth_alignment = MethodType(
         _da3_depth_alignment_per_sample,
-        nested,
+        network,
     )
-    nested._handle_sky_regions = MethodType(
+    network._handle_sky_regions = MethodType(
         _da3_sky_regions_per_sample,
-        nested,
+        network,
     )
 
 
 class Da3Lifter:
-    """Runs the source pipeline's metric Depth Anything 3 checkpoint."""
+    """Runs a configured Depth Anything 3 checkpoint."""
 
     device: torch.device
     model: object
@@ -703,7 +703,7 @@ class Da3Lifter:
         self,
         image_paths: list[Path],
     ) -> list[dict[str, np.ndarray]]:
-        """Predicts metric geometry for independent images in one DA3 batch."""
+        """Predicts geometry for independent images in one DA3 batch."""
 
         views, _, _ = self.model.input_processor(
             [path.as_posix() for path in image_paths],
@@ -720,10 +720,9 @@ class Da3Lifter:
             dtype=torch.float16,
             enabled=amp_enabled,
         ):
-            raw_output = self.model.forward(
-                model_input,
-                export_feat_layers=[],
-            )
+            # The pinned DA3 API queries CUDA's BF16 support even on CPU.
+            forward = self.model.model if self.device.type == "cpu" else self.model.forward
+            raw_output = forward(model_input, export_feat_layers=[])
         predictions = []
         for sample_index in range(len(image_paths)):
             sample_output = _slice_da3_mapping(
@@ -739,6 +738,7 @@ class Da3Lifter:
             predictions.append(
                 {
                     "depth": prediction.depth[0].astype(np.float32),
+                    "is_metric": np.asarray(bool(sample_output.get("is_metric", False))),
                     "conf": prediction.conf[0].astype(np.float32),
                     "intrinsics": prediction.intrinsics[0].astype(np.float32),
                     "extrinsics": prediction.extrinsics[0].astype(np.float32),
@@ -949,6 +949,7 @@ def _build_lifted_record(
         ],
         "gravity_alignment_applied": False,
         "coordinate_frame": "camera_opencv",
+        "depth_units": "meters" if bool(geometry["is_metric"]) else "relative",
         "perspective_fields": {
             "model_id": perspective["model_id"],
             "roll_deg": round(perspective["roll_deg"], 6),
@@ -1103,7 +1104,7 @@ def save_segmentation_artifacts(
         "x": "right",
         "y": "down",
         "z": "forward",
-        "units": "meters",
+        "units": record.get("depth_units", "meters"),
         "gravity_source": record["intrinsics_source"],
     }
     write_json(

@@ -1,0 +1,17 @@
+{
+  "seed": 42,
+  "format": "smolvlm",
+  "task_mix": {
+    "localization": 1
+  },
+  "split_weights": {
+    "train": 8,
+    "validation": 1,
+    "test": 1
+  },
+  "statuses": [
+    "supported"
+  ],
+  "max_per_scene": 8,
+  "near_duplicate_bits": null
+}

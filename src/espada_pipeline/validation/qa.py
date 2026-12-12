@@ -20,6 +20,7 @@ TECHNICAL_REFERENCE_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+HEX_COLOR_PATTERN = re.compile(r"(?<!\w)#(?:[0-9a-f]{6}|[0-9a-f]{8})(?!\w)", re.IGNORECASE)
 CHOICE_LABEL_PATTERN = re.compile(r"(?<!\S)([A-Z])[.)]\s+")
 CHOICE_ANSWER_PATTERN = re.compile(
     r"(?:([A-D])|The correct answer is ([A-D])\.?)"
@@ -214,7 +215,7 @@ def validate_natural_qa_field(
 
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{context} {field} must be non-empty text")
-    match = TECHNICAL_REFERENCE_PATTERN.search(value)
+    match = TECHNICAL_REFERENCE_PATTERN.search(value) or HEX_COLOR_PATTERN.search(value)
     if match is not None:
         raise ValueError(
             f"{context} {field} exposes technical reference "

@@ -1,0 +1,22 @@
+{
+  "seed": 42,
+  "format": "jsonl",
+  "task_mix": {
+    "qa": 3,
+    "localization": 4,
+    "caption": 1,
+    "temporal": 2
+  },
+  "split_weights": {
+    "train": 8,
+    "validation": 1,
+    "test": 1
+  },
+  "count": 1000,
+  "statuses": [
+    "supported",
+    "unverified"
+  ],
+  "max_per_scene": 12,
+  "near_duplicate_bits": null
+}

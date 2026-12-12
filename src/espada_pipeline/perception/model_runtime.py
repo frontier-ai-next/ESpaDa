@@ -63,15 +63,25 @@ def _dummy_compiler_disable(*_args: object, **_kwargs: object) -> object:
     return _identity_decorator
 
 
+def _is_compiling() -> bool:
+    """Uses the legacy Dynamo predicate when Torch exposes it."""
+    try:
+        from torch._dynamo import is_compiling
+    except ImportError:
+        return False
+    return is_compiling()
+
+
 def install_torch_compiler_compatibility() -> None:
     """Installs the source Torch compiler shim when absent."""
 
-    if hasattr(torch, "compiler"):
-        return
-    compiler_mock = ModuleType("compiler")
-    compiler_mock.disable = _dummy_compiler_disable
-    torch.compiler = compiler_mock
-    sys.modules["torch.compiler"] = compiler_mock
+    if not hasattr(torch, "compiler"):
+        compiler_mock = ModuleType("compiler")
+        compiler_mock.disable = _dummy_compiler_disable
+        torch.compiler = compiler_mock
+        sys.modules["torch.compiler"] = compiler_mock
+    if not hasattr(torch.compiler, "is_compiling"):
+        torch.compiler.is_compiling = _is_compiling
 
 
 def install_transformers_modeling_compatibility() -> None:

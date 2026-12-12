@@ -71,6 +71,10 @@ def build_parser() -> argparse.ArgumentParser:
     from .video_cli import add_video_parser
 
     add_video_parser(subparsers)
+    dataset = subparsers.add_parser('dataset', help='assemble a dataset from saved revisions')
+    dataset.add_argument('snapshot', type=Path)
+    dataset.add_argument('recipe', type=Path)
+    dataset.add_argument('output', type=Path)
     query = subparsers.add_parser('query', help='execute queries against a saved scene')
     query.add_argument('snapshot', type=Path)
     query.add_argument('queries', type=Path)

@@ -37,6 +37,7 @@ class VlmClientConfig:
     retry_backoff_seconds: float
     max_tokens: int | None = None
     reasoning_enabled: bool | None = None
+    structured_output: bool = False
 
 
 class VlmRequestGate:
@@ -116,6 +117,7 @@ class VlmClient:
         request_label: str | None = None,
         *,
         json_object_on_truncation: bool = False,
+        response_schema: dict[str, object] | None = None,
     ) -> str:
         return self.complete_with_images(
             system_prompt,
@@ -123,6 +125,7 @@ class VlmClient:
             [image_bytes],
             request_label,
             json_object_on_truncation=json_object_on_truncation,
+            response_schema=response_schema,
         )
 
     def complete_with_images(
@@ -133,6 +136,7 @@ class VlmClient:
         request_label: str | None = None,
         *,
         json_object_on_truncation: bool = False,
+        response_schema: dict[str, object] | None = None,
     ) -> str:
         """Returns assistant text for a prompt with ordered JPEG images."""
 
@@ -168,6 +172,14 @@ class VlmClient:
             payload["reasoning"] = {"enabled": self.config.reasoning_enabled}
         if self.config.max_tokens is not None:
             payload["max_tokens"] = self.config.max_tokens
+        if self.config.structured_output and response_schema is not None:
+            payload['response_format'] = {
+                'type': 'json_schema',
+                'json_schema': {
+                    'name': 'espada_annotation', 'schema': response_schema,
+                },
+            }
+            json_object_on_truncation = False
         return self._complete_with_retries(
             payload, request_label, json_object_on_truncation
         )
@@ -186,6 +198,7 @@ class VlmClient:
             "Content-Type": "application/json",
         }
         retryable_statuses = {408, 409, 425, 429, 500, 502, 503, 504}
+        response_schema_enabled = payload.get("response_format", {}).get("type") == "json_schema"
         wait_budget = self.pool.config.unavailable_wait_timeout_seconds
         for attempt in range(1, self.config.max_attempts + 1):
             lease, gate_wait, active_requests, wait_budget = (
@@ -251,6 +264,9 @@ class VlmClient:
                 except ValueError as error:
                     if attempt == self.config.max_attempts:
                         raise
+                    if isinstance(error, VlmOutputTruncated) and response_schema_enabled:
+                        # The annotation parser can request a shorter complete response.
+                        raise
                     if isinstance(error, VlmOutputTruncated) and json_object_on_truncation:
                         payload = {**payload, "response_format": {"type": "json_object"}}
                         self.logger.info("Requesting JSON object output on retry: request=%s", label)
@@ -276,7 +292,7 @@ class VlmClient:
                 return content
             if (
                 response.status_code in {400, 422}
-                and "response_format" in payload
+                and payload.get('response_format') == {'type': 'json_object'}
                 and attempt < self.config.max_attempts
             ):
                 # Some compatible endpoints only implement ordinary text output.
@@ -291,10 +307,15 @@ class VlmClient:
                 response.status_code not in retryable_statuses
                 or attempt == self.config.max_attempts
             ):
-                response_excerpt = response.text[:1000]
+                response_excerpt = response.text
+                if self.config.api_key:
+                    response_excerpt = response_excerpt.replace(
+                        self.config.api_key, '[redacted]',
+                    )
+                response_excerpt = response_excerpt[:1000]
                 raise RuntimeError(
-                    f"VLM API returned HTTP {response.status_code}: "
-                    f"{response_excerpt}"
+                    f"VLM API returned HTTP {response.status_code} "
+                    f"for {label} using {lease.model_name}: {response_excerpt}"
                 )
             self.logger.warning(
                 "VLM %s: model=%s HTTP %d; attempt %d/%d; "
@@ -427,6 +448,9 @@ def vlm_client_config_from_environment(
         and not isinstance(reasoning_enabled, bool)
     ):
         raise ValueError("reasoning_enabled must be a boolean or null")
+    structured_output = config.get('structured_output', False)
+    if not isinstance(structured_output, bool):
+        raise ValueError('structured_output must be a boolean')
     return VlmClientConfig(
         base_url=os.environ[f"{environment_prefix}_BASE_URL"],
         api_key=os.environ[f"{environment_prefix}_API_KEY"],
@@ -441,6 +465,7 @@ def vlm_client_config_from_environment(
             else None
         ),
         reasoning_enabled=reasoning_enabled,
+        structured_output=structured_output,
     )
 
 
