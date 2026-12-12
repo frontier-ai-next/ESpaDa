@@ -1,0 +1,6 @@
+{
+  "frame_start": 0,
+  "frame_limit": 90,
+  "warmup_frames": 6,
+  "max_examples": 30
+}

@@ -44,6 +44,8 @@ def main(arguments: list[str] | None = None) -> int:
             from .action import run_action
 
             return run_action(options)
+        if options.command == 'video':
+            return options.video_handler(options)
         if options.command == 'refine':
             from ..scene.refinement import refine
 
