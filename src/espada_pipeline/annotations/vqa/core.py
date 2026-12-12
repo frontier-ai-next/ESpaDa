@@ -964,7 +964,10 @@ def _human_readable_spatial_graph(
             relation_type = str(
                 relation.get("type", relation.get("relation", ""))
             )
-            if not relation_type:
+            if not relation_type or relation_type in {
+                "on", "supports", "inside", "partially_inside", "contains",
+                "touching", "occludes", "occluded_by",
+            }:
                 continue
             item: dict[str, object] = {
                 "path": (

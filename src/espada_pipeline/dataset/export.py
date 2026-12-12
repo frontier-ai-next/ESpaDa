@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 
 from ..annotations.vqa.specs import GENERAL_CAPTION_QUESTION
+from ..scene.inventory import localization_question
 from ..validation.qa import shuffle_qa_choices, validate_natural_qa_text
 from ..annotations.vlm_judge import QA_CATEGORY_LAYOUT_KEYS
 from .io import write_json
@@ -64,18 +65,15 @@ def build_final_records(
     return {
         "bboxing": _task_record(
             image_relative_path,
-            _annotation_question(
-                [str(answer["label"]) for answer in bbox_answers],
-                "Locate",
-            ),
+            localization_question(bbox_answers, "Locate"),
             bbox_answers,
         ),
         "pointing": _task_record(
             image_relative_path,
-            _annotation_question(
-                [str(answer["label"]) for answer in pointing_answers],
-                "Point to",
-            ),
+            localization_question([
+                {"label": labels_by_id[ident], "bbox_2d": item["bbox_2d"]}
+                for ident, item in object_annotations.items() if "point_2d" in item
+            ], "Point to"),
             pointing_answers,
         ),
         "general_captioning": {
@@ -165,16 +163,6 @@ def _corrected_class(
 
     return str(
         correction.get("canonical_class", annotation["canonical_class"])
-    )
-
-
-def _annotation_question(labels: list[str], instruction: str) -> str:
-    """Builds the standard localization question from final object labels."""
-
-    unique_labels = list(dict.fromkeys(labels))
-    return (
-        f"{instruction} every instance of {', '.join(unique_labels)}. "
-        "Return the answer in JSON."
     )
 
 

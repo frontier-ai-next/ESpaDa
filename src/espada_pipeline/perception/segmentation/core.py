@@ -21,7 +21,7 @@ from ..object_filtering import (
 
 from ...dataset.io import save_ply, stage_directory, write_json
 from ..model_runtime import GpuTimer
-from ..grounding import annotation_question
+from ...scene.inventory import build_inventory, localization_question
 from ..pointing import (
     add_mask_padding,
     mask_inner_point,
@@ -933,7 +933,10 @@ def _build_lifted_record(
         "processed_size": [processed_width, processed_height],
         "tags": list(metadata.get("tags", [])),
         "detections": selected,
-        "candidates": detections,
+        "candidates": detections + [
+            item for item in metadata.get("inventory", [])
+            if item.get("grounding_exclusion_reason")
+        ],
         "intrinsics": intrinsics,
         "intrinsics_source": perspective["model_id"],
         "pf_intrinsics_original": perspective["intrinsics_original"],
@@ -992,6 +995,31 @@ def save_segmentation_artifacts(
     clouds_dir = scene_dir / point_clouds_directory
     clouds_dir.mkdir(parents=True, exist_ok=True)
 
+    masks = {}
+    points_2d = {}
+    masks_root = scene_dir / "masks"
+    masks_root.mkdir(exist_ok=True)
+    for index, detection in enumerate(record["candidates"]):
+        failures = set(detection.get("failure_reasons", []))
+        if "mask" not in detection or failures & {
+            "mask_area_too_small", "disconnected_mask", "mask_explained_by_children",
+        }:
+            continue
+        mask = np.asarray(detection["mask"], dtype=bool)
+        point = mask_inner_point(mask, pad=point_mask_padding)
+        if point is None:
+            continue
+        ident = str(detection["object_id"])
+        path = Path("masks") / f"{index:04d}.png"
+        Image.fromarray(mask).save(scene_dir / path)
+        masks[ident] = path.as_posix()
+        points_2d[ident] = list(point)
+    inventory = build_inventory(
+        record["image_size"], record["candidates"], masks, points_2d,
+        source="production_grounding_and_segmentation", version="1",
+    )
+    write_json(scene_dir / "inventory.json", inventory)
+
     selected_entries: list[dict[str, object]] = []
     boxes: dict[str, dict[str, list[float]]] = {}
     pointing_answers: list[dict[str, object]] = []
@@ -1011,14 +1039,12 @@ def save_segmentation_artifacts(
             "min_xyz": points.min(axis=0).astype(float).tolist(),
             "max_xyz": points.max(axis=0).astype(float).tolist(),
         }
-        point = mask_inner_point(
-            np.asarray(detection["mask"]),
-            pad=point_mask_padding,
-        )
+        point = points_2d.get(object_id)
         if point is not None:
             pointing_answers.append(
                 {
-                    "point_2d": [point[0], point[1]],
+                    "point_2d": point,
+                    "object_id": object_id,
                     "label": detection["label"],
                 }
             )
@@ -1050,12 +1076,13 @@ def save_segmentation_artifacts(
         segmentation_record,
     )
 
-    selected_labels = [
-        str(detection["label"]) for detection in record["detections"]
+    point_targets = [
+        {"label": item["label"], "bbox_2d": item["bbox_xyxy"]}
+        for item in record["detections"] if item["object_id"] in points_2d
     ]
     pointing_record = {
         "images": list(record["images"]),
-        "question": annotation_question(selected_labels),
+        "question": localization_question(point_targets, "Point to"),
         "answer": pointing_answers,
     }
     write_json(scene_dir / str(filenames["pointing_filename"]), pointing_record)
