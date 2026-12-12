@@ -138,13 +138,7 @@ class ProductionStageHandler(StageHandler):
     def stage_committed(self, stage: str, sample: PipelineSample) -> None:
         """Reclaims checkpoint artifacts superseded by a committed stage."""
 
-        if stage == "grounding":
-            self._remove_tagging_checkpoint(sample)
-        elif stage == "geometry":
-            self._remove_geometry_inputs(sample)
-        elif stage == "validation":
-            self._retain_validation_checkpoint(sample)
-        elif stage == "commit":
+        if stage == 'commit' and self.data_config['storage'].get('checkpoint_retention') == 'compact':
             shutil.rmtree(self._checkpoint_scene_dir(sample), ignore_errors=True)
         if stage in {"validation", "commit"}:
             with self._scene_cache_lock:
@@ -155,18 +149,10 @@ class ProductionStageHandler(StageHandler):
         sample: PipelineSample,
         completed_stages: set[str],
     ) -> None:
-        """Finishes checkpoint cleanup left incomplete by a prior process."""
+        """Retry explicit compaction after a completed export."""
 
-        if "commit" in completed_stages:
-            shutil.rmtree(self._checkpoint_scene_dir(sample), ignore_errors=True)
-            return
-        if "validation" in completed_stages:
-            self._retain_validation_checkpoint(sample)
-            return
-        if "geometry" in completed_stages:
-            self._remove_geometry_inputs(sample)
-        if "grounding" in completed_stages:
-            self._remove_tagging_checkpoint(sample)
+        if 'commit' in completed_stages and self.data_config['storage'].get('checkpoint_retention') == 'compact':
+            self.stage_committed('commit', sample)
 
     def _run_tagging_batch(
         self,
@@ -460,9 +446,7 @@ class ProductionStageHandler(StageHandler):
                     self._artifact_values("segmentation"),
                     self._checkpoint_scene_dir(sample),
                 )
-                outputs = tuple(
-                    sorted(path for path in scene_dir.rglob("*") if path.is_file())
-                )
+                outputs = self._segmentation_outputs(scene_dir)
                 result = StageResult(
                     sample,
                     "segmentation",
@@ -678,13 +662,21 @@ class ProductionStageHandler(StageHandler):
             self._artifact_values("segmentation"),
             self._checkpoint_scene_dir(sample),
         )
-        outputs = tuple(sorted(path for path in scene_dir.rglob("*") if path.is_file()))
+        outputs = self._segmentation_outputs(scene_dir)
         return StageResult(
             sample,
             stage,
             outputs,
             {"selected_object_count": len(record["detections"])},
         )
+
+    def _segmentation_outputs(self, directory):
+        settings = self._artifact_values('segmentation')
+        return tuple(directory / name for name in [
+            'inventory.json', *(value for key, value in settings.items() if key.endswith('_filename')),
+            *(str(path.relative_to(directory)) for path in sorted((directory / 'masks').glob('*.png'))),
+            *(str(path.relative_to(directory)) for path in sorted((directory / settings['point_clouds_directory']).glob('*.ply'))),
+        ])
 
     def _run_attributes(
         self,
@@ -701,6 +693,7 @@ class ProductionStageHandler(StageHandler):
         from ...rendering.vlm import render_labeled_boxes
 
         values = self.config["region_captioning"]
+        output_manifest = self._region_manifest_filename()
         segmentation_artifacts = self._artifact_values("segmentation")
         filenames = {
             "bboxing": self._artifact_filename("image_grounding"),
@@ -757,9 +750,7 @@ class ProductionStageHandler(StageHandler):
             "region_captions": str(
                 region_artifacts["region_captions_filename"]
             ),
-            "scene_input": str(
-                segmentation_artifacts["scene_input_filename"]
-            ),
+            "scene_input": output_manifest,
         }
         paths = []
         for key, value in artifacts.items():
@@ -772,6 +763,14 @@ class ProductionStageHandler(StageHandler):
             tuple(paths),
             {"captioned_object_count": len(annotations)},
         )
+
+    def _region_manifest_filename(self) -> str:
+        name = str(self._artifact_values('region_captioning').get(
+            'scene_input_filename', 'region_scene_input.json',
+        ))
+        if Path(name) == Path(str(self._artifact_values('segmentation')['scene_input_filename'])):
+            raise ValueError('region captioning and segmentation require separate scene manifests')
+        return name
 
     def _run_region_requests(
         self,
@@ -820,10 +819,9 @@ class ProductionStageHandler(StageHandler):
         )
 
         values = self.config["scene_geometry"]
-        segmentation_artifacts = self._artifact_values("segmentation")
         manifest_path = (
             self._scene_dir("region_captioning_dir", sample)
-            / str(segmentation_artifacts["scene_input_filename"])
+            / self._region_manifest_filename()
         )
         scene = load_scene(manifest_path)
         result = generate_scene_geometry(
@@ -1061,13 +1059,43 @@ class ProductionStageHandler(StageHandler):
         records = validated["records"]
         dataset_root = self._final_dataset_root()
         destination = dataset_root / shard / scene_name
+        from ...scene.store import SceneStore, geometry_evidence, load_snapshot, snapshot_assets
+
+        checkpoints = self._checkpoint_scene_dir(sample)
+        inventory = read_json(checkpoints / "inventory.json")
+        calibration = str(self.config['scene_geometry'].get('metric_calibration', '')).strip()
+        attributes = read_json(checkpoints / self._artifact_filename(
+            "region_captioning", "object_attributes_filename",
+        ))["objects"]
+        for obj in inventory["objects"]:
+            obj["attributes"] = (attributes.get(obj["id"]) or {}).get("attributes", {})
+            if obj["attributes"]:
+                obj["capabilities"].append("attributes")
+            if calibration and 'relative_depth' in obj['capabilities']:
+                obj['capabilities'].append('metric_geometry')
+        scene_geometry = read_json(checkpoints / self._artifact_filename("scene_geometry"))
+        judge = read_json(checkpoints / self._artifact_filename("vlm_judge"))
+        snapshot = SceneStore(self.runtime.state_root / "scenes").publish(
+            sample.sample_id, sample.image_path, inventory, checkpoints,
+            facts=geometry_evidence(scene_geometry, calibration), judge=judge, records=records,
+            provenance={
+                "input": sample.relative_image_path,
+                "stage_configurations": self.config.get('_stage_signatures', {}),
+                "mode": "legacy_vlm_judge", "model_revisions": self.config.get("model_revisions", {}),
+                "unversioned_vlm_cache": self.data_config.get("storage", {}).get("unversioned_vlm_cache", "reuse"),
+            },
+            artifact_paths=sorted(path for path in checkpoints.rglob("*") if path.is_file()),
+            retain_artifacts=self.data_config.get("storage", {}).get("retain_scene_artifacts", False),
+        )
+        saved_scene = load_snapshot(snapshot)
+        immutable_image = snapshot.parent / saved_scene['image']['path']
         with AtomicDirectory(
             destination,
             replace_existing=True,
         ) as temporary_scene:
             image_filename = f"{scene_name}{sample.image_path.suffix.lower()}"
             image_output = temporary_scene / image_filename
-            shutil.copy2(sample.image_path, image_output)
+            shutil.copy2(immutable_image, image_output)
             for relative_path, value in final_output_entries(
                 scene_name,
                 records,
@@ -1075,7 +1103,11 @@ class ProductionStageHandler(StageHandler):
             ):
                 path_below_scene = relative_path.relative_to(scene_name)
                 atomic_write_json(temporary_scene / path_below_scene, value)
-        return StageResult(sample, stage, (destination,), {"shard": shard})
+        assets = tuple(snapshot_assets(snapshot, saved_scene))
+        metadata = {'shard': shard, 'revision': snapshot.stem}
+        if self.data_config['storage'].get('checkpoint_retention') == 'compact':
+            metadata['compacted_checkpoint'] = str(checkpoints.resolve())
+        return StageResult(sample, stage, (destination, snapshot, *assets), metadata)
 
     def _prepared_scene(
         self,
@@ -1112,6 +1144,8 @@ class ProductionStageHandler(StageHandler):
                 self.config["segmentation"]["object_filtering"]["max_objects"]
             ),
         )
+        if not str(self.config['scene_geometry'].get('metric_calibration', '')).strip():
+            metadata['spatial_graph']['metric_information'] = []
         result = (source, metadata, visual_objects)
         with self._scene_cache_lock:
             self._scene_cache[sample.sample_id] = result
@@ -1292,47 +1326,6 @@ class ProductionStageHandler(StageHandler):
 
         shard = shard_name(sample.dataset_index, self.runtime.shard_size)
         return self._data_path("checkpoints_dir") / shard / sample.sample_id
-
-    def _remove_tagging_checkpoint(self, sample: PipelineSample) -> None:
-        """Removes tags after their only consumer has committed."""
-
-        path = self._checkpoint_scene_dir(sample) / self._artifact_filename(
-            "image_tagging"
-        )
-        path.unlink(missing_ok=True)
-
-    def _remove_geometry_inputs(self, sample: PipelineSample) -> None:
-        """Removes geometric payloads after scene geometry has committed."""
-
-        scene_dir = self._checkpoint_scene_dir(sample)
-        values = self._artifact_values("segmentation")
-        shutil.rmtree(
-            scene_dir / str(values["point_clouds_directory"]),
-            ignore_errors=True,
-        )
-        for key in (
-            "intrinsics_filename",
-            "bboxes_3d_filename",
-            "coordinate_system_filename",
-            "gravity_filename",
-            "scene_input_filename",
-        ):
-            (scene_dir / str(values[key])).unlink(missing_ok=True)
-
-    def _retain_validation_checkpoint(self, sample: PipelineSample) -> None:
-        """Removes every checkpoint except the final validated records."""
-
-        scene_dir = self._checkpoint_scene_dir(sample)
-        if not scene_dir.exists():
-            return
-        validation_path = scene_dir / self._artifact_filename("validation")
-        for path in scene_dir.iterdir():
-            if path == validation_path:
-                continue
-            if path.is_dir():
-                shutil.rmtree(path)
-            else:
-                path.unlink()
 
     def _final_dataset_root(self) -> Path:
         """Returns the configured final dataset root."""

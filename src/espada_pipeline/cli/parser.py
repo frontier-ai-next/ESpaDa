@@ -60,4 +60,7 @@ def build_parser() -> argparse.ArgumentParser:
         choices=tuple(REGENERATION_SCOPES),
         help="invalidate only this scope and its downstream stages",
     )
+    from .scene_cli import register_scene
+
+    register_scene(subparsers)
     return parser

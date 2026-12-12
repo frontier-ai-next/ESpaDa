@@ -12,6 +12,7 @@ import time
 from ..configuration.runtime import RuntimeConfig
 from ..dataset.io import image_paths
 from .contracts import PipelineSample, RunSummary
+from .fingerprints import stage_configurations
 from .handlers.production import ProductionStageHandler
 from .gpu_pool import (
     GpuPoolStageHandler,
@@ -92,43 +93,46 @@ async def run_production_pipeline(
         images_root,
         runtime.state_root,
     )
-    state = PipelineStateStore(runtime.state_root)
-    discovery_started_at = time.monotonic()
-    active_logger.info("sample discovery started: images_root=%s", images_root)
-    samples = discover_samples(images_root, state)
-    if progress is not None:
-        progress.discovery_completed(len(samples))
-    active_logger.info(
-        "sample discovery completed: samples=%d elapsed=%.3fs",
-        len(samples),
-        time.monotonic() - discovery_started_at,
-    )
+    state = PipelineStateStore(runtime.state_root, coordinator=True)
     pool = None
-    local_handler = ProductionStageHandler(
-        project_root,
-        pipeline_config,
-        data_config,
-        runtime,
-        active_logger,
-        progress,
-    )
-    if runtime.gpu_devices:
+    try:
+        signatures, volatile = stage_configurations(project_root, pipeline_config, data_config, STAGE_DEPENDENCIES)
+        state.configure_cache(STAGE_DEPENDENCIES, signatures, volatile)
+        pipeline_config['_stage_signatures'] = signatures
+        discovery_started_at = time.monotonic()
+        active_logger.info("sample discovery started: images_root=%s", images_root)
+        samples = discover_samples(images_root, state)
         if progress is not None:
-            progress.workers_starting(runtime.gpu_devices)
-        pool = GpuWorkerPool(
+            progress.discovery_completed(len(samples))
+        active_logger.info(
+            "sample discovery completed: samples=%d elapsed=%.3fs",
+            len(samples),
+            time.monotonic() - discovery_started_at,
+        )
+        local_handler = ProductionStageHandler(
             project_root,
             pipeline_config,
             data_config,
             runtime,
             active_logger,
             progress,
-            log_queue,
         )
-        handler = GpuPoolStageHandler(local_handler, pool)
-    else:
-        configure_torch_runtime(runtime)
-        handler = local_handler
-    try:
+        if runtime.gpu_devices:
+            if progress is not None:
+                progress.workers_starting(runtime.gpu_devices)
+            pool = GpuWorkerPool(
+                project_root,
+                pipeline_config,
+                data_config,
+                runtime,
+                active_logger,
+                progress,
+                log_queue,
+            )
+            handler = GpuPoolStageHandler(local_handler, pool)
+        else:
+            configure_torch_runtime(runtime)
+            handler = local_handler
         runner = AsyncDagRunner(
             build_stage_specs(runtime),
             handler,
@@ -142,22 +146,10 @@ async def run_production_pipeline(
                     f"unknown regeneration scope: {regeneration_scope}"
                 )
             stage = REGENERATION_SCOPES[regeneration_scope]
+            if stage not in STAGE_DEPENDENCIES:
+                raise ValueError(f'regeneration scope {regeneration_scope} is unavailable for this recipe')
             requested_stages = runner.downstream_closure(stage)
-            all_stages = set(STAGE_DEPENDENCIES)
-            completed_by_sample = state.completed_stage_map(samples)
-            invalidated = 0
-            for sample in samples:
-                stages = requested_stages
-                completed_stages = completed_by_sample[sample.sample_id]
-                if "validation" in completed_stages:
-                    stages = all_stages
-                elif (
-                    "geometry" in requested_stages
-                    and "segmentation" not in requested_stages
-                    and "geometry" in completed_stages
-                ):
-                    stages = runner.downstream_closure("segmentation")
-                invalidated += state.invalidate([sample], stages)
+            invalidated = state.invalidate(samples, requested_stages)
             active_logger.info(
                 "pipeline state invalidated: scope=%s stages=%d",
                 regeneration_scope,

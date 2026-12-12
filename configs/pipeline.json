@@ -68,6 +68,7 @@
     "prompt_path": "configs/prompts/region_captioning_prompt.txt"
   },
   "scene_geometry": {
+    "metric_calibration": "",
     "top_k": 5,
     "min_strength": 0.0,
     "max_relations_per_pair": 5,

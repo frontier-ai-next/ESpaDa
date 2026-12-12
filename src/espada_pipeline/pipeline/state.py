@@ -19,9 +19,19 @@ class PipelineStateStore:
     _connection: sqlite3.Connection
     _lock: threading.Lock
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, *, coordinator: bool = False) -> None:
         self.root = root
         self.root.mkdir(parents=True, exist_ok=True)
+        self._coordinator = None
+        if coordinator:
+            self._coordinator = sqlite3.connect(root / 'coordinator.sqlite3', timeout=0)
+            try:
+                self._coordinator.execute('BEGIN IMMEDIATE')
+            except sqlite3.Error as error:
+                self._coordinator.close()
+                if 'locked' in str(error):
+                    raise RuntimeError(f'an ESpaDa run already owns {root}') from error
+                raise
         self.database_path = root / "pipeline_state.sqlite3"
         self._connection = sqlite3.connect(
             self.database_path,
@@ -32,6 +42,11 @@ class PipelineStateStore:
         self._lock = threading.Lock()
         self._configure()
         self._create_schema()
+        self._cache = None
+        self._images = {}
+
+    def configure_cache(self, dependencies, signatures, volatile=()):
+        self._cache = (dependencies, signatures, frozenset(volatile))
 
     def register_images(
         self,
@@ -129,7 +144,59 @@ class PipelineStateStore:
                 ).fetchall()
                 for sample_id, stage in rows:
                     result[str(sample_id)].add(str(stage))
+        if self._cache is None:
+            return result
+        from .fingerprints import artifact_digests
+        dependencies, _, volatile = self._cache
+        for sample in samples:
+            accepted = {}
+            stages = result[sample.sample_id]
+            compacted_root = None
+            if 'commit' in stages and 'commit' in dependencies:
+                terminal = self.stage_record(sample.sample_id, 'commit')['metadata']
+                checkpoint = terminal.get('compacted_checkpoint')
+                if checkpoint and not Path(checkpoint).exists():
+                    compacted_root = Path(checkpoint)
+            self._images[sample.sample_id] = self._image_digest(sample)
+            for stage, parents in dependencies.items():
+                if stage not in stages or stage in volatile:
+                    continue
+                if any(parent not in accepted for parent in parents):
+                    continue
+                metadata = self.stage_record(sample.sample_id, stage)["metadata"]
+                outputs = metadata.get("_outputs")
+                if not outputs or metadata.get("_fingerprint") != self._fingerprint(sample, stage, accepted):
+                    continue
+                try:
+                    retained = {
+                        name: digest for name, digest in outputs.items()
+                        if compacted_root is None or stage == 'commit'
+                        or not Path(name).is_relative_to(compacted_root)
+                    }
+                    if artifact_digests(retained) != retained:
+                        continue
+                except OSError:
+                    continue
+                accepted[stage] = metadata
+            # If a compacted run needs work, it has no stage inputs to resume from.
+            result[sample.sample_id] = (
+                set() if compacted_root is not None and 'commit' not in accepted
+                else set(accepted)
+            )
         return result
+
+    @staticmethod
+    def _image_digest(sample):
+        from ..scene.store import file_digest
+        return file_digest(sample.image_path)
+
+    def _fingerprint(self, sample, stage, parents):
+        from ..scene.store import digest_json
+        dependencies, signatures, _ = self._cache
+        return digest_json([
+            self._images[sample.sample_id], signatures[stage],
+            [parents[name]["_outputs"] for name in dependencies[stage]],
+        ])
 
     def stage_record(
         self,
@@ -158,13 +225,25 @@ class PipelineStateStore:
     def record_success(self, result: StageResult, attempts: int) -> None:
         """Atomically commits a successful stage outcome."""
 
+        metadata = dict(result.metadata)
+        if self._cache is not None:
+            if self._image_digest(result.sample) != self._images[result.sample.sample_id]:
+                raise OSError('source changed during inference; restart the sample')
+            from .fingerprints import artifact_digests
+            dependencies, _, _ = self._cache
+            parents = {
+                name: self.stage_record(result.sample.sample_id, name)["metadata"]
+                for name in dependencies[result.stage]
+            }
+            metadata["_outputs"] = artifact_digests(result.output_paths)
+            metadata["_fingerprint"] = self._fingerprint(result.sample, result.stage, parents)
         self._record_stage(
             result.sample.sample_id,
             result.stage,
             "completed",
             attempts,
             None,
-            result.metadata,
+            metadata,
         )
 
     def record_failure(
@@ -208,6 +287,8 @@ class PipelineStateStore:
 
         with self._lock:
             self._connection.close()
+            if self._coordinator is not None:
+                self._coordinator.close()
 
     def _configure(self) -> None:
         """Applies durable settings compatible with one coordinator writer."""

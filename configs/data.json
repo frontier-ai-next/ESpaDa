@@ -29,7 +29,8 @@
     },
     "region_captioning": {
       "object_attributes_filename": "object_attributes.json",
-      "region_captions_filename": "region_captions.json"
+      "region_captions_filename": "region_captions.json",
+      "scene_input_filename": "region_scene_input.json"
     },
     "scene_geometry": {
       "output_filename": "scene_geometry.json"
@@ -65,7 +66,10 @@
     }
   },
   "storage": {
-    "shard_size": 1000
+    "shard_size": 1000,
+    "retain_scene_artifacts": false,
+    "checkpoint_retention": "keep",
+    "unversioned_vlm_cache": "reuse"
   },
   "final_dataset": {
     "scene_prefix": "image_",
