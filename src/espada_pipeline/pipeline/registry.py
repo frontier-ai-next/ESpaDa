@@ -21,4 +21,5 @@ BATCH_HANDLER_METHODS: dict[str, str] = {
     "tagging": "_run_tagging_batch",
     "grounding": "_run_grounding_batch",
     "segmentation": "_run_segmentation_batch",
+    "masks": "_run_recipe_masks_batch",
 }

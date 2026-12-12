@@ -83,8 +83,13 @@ class ProductionStageHandler(StageHandler):
             stage,
             sample.relative_image_path,
         )
-        handler = getattr(self, SAMPLE_HANDLER_METHODS[stage])
-        result = handler(sample, stage)
+        if stage in SAMPLE_HANDLER_METHODS:
+            handler = getattr(self, SAMPLE_HANDLER_METHODS[stage])
+            result = handler(sample, stage)
+        else:
+            from .recipes import STAGES
+
+            result = STAGES[stage](self, sample, stage)
         self.logger.debug(
             "stage completed: stage=%s sample=%s elapsed=%.3fs outputs=%d",
             stage,
@@ -122,6 +127,8 @@ class ProductionStageHandler(StageHandler):
     ) -> str | None:
         """Rejects insufficient filtered detections or selected 3D objects."""
 
+        if self.config.get('_recipe_outputs', ('legacy',)) != ('legacy',):
+            return None
         count_keys = {
             "grounding": "box_count",
             "segmentation": "selected_object_count",
@@ -677,6 +684,11 @@ class ProductionStageHandler(StageHandler):
             *(str(path.relative_to(directory)) for path in sorted((directory / 'masks').glob('*.png'))),
             *(str(path.relative_to(directory)) for path in sorted((directory / settings['point_clouds_directory']).glob('*.ply'))),
         ])
+
+    def _run_recipe_masks_batch(self, samples: list[PipelineSample]) -> list[StageBatchOutcome]:
+        from .recipes import masks_batch
+
+        return masks_batch(self, samples)
 
     def _run_attributes(
         self,

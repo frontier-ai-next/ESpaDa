@@ -1,0 +1,6 @@
+{
+  "padding_px": 72,
+  "max_proposals": 5,
+  "margin_px": 20,
+  "opencv_hog": {"hit_threshold": -0.15, "scale": 1.05}
+}

@@ -151,7 +151,7 @@ class AsyncDagRunner:
         scheduled: set[tuple[str, str]] = set()
         rejected: dict[str, str] = {}
         skipped = 0
-        final_stage = 'commit'
+        final_stage = 'commit' if 'commit' in self._spec_by_name else 'scene_tasks'
         persisted_stages = self.state.completed_stage_map(samples)
         for sample in samples:
             completed[sample.sample_id].update(

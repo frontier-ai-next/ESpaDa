@@ -14,6 +14,8 @@ jobs:
       - name: Check annotation CLI and shell scripts
         run: |
           PYTHONPATH=src python -B -S -m espada_pipeline run --dry-run
+          PYTHONPATH=src python -B -S -m espada_pipeline run --dry-run --profile 2d
+          PYTHONPATH=src python -B -S -m espada_pipeline run --dry-run --profile spatial
           bash build_env.sh --help
           for script in build_env.sh scripts/setup/*.sh transfer/*.sh docker/*.sh; do
             bash -n "$script"

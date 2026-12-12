@@ -156,6 +156,15 @@
     "prompt_path": "configs/prompts/vlm_judge_prompt.txt",
     "max_tokens": 8192
   },
+  "task_recipes": {
+    "grounding_backend": "production",
+    "qualitative_margin_px": 15,
+    "opencv_hog": {
+      "hit_threshold": 0.0,
+      "scale": 1.05,
+      "grabcut_iterations": 3
+    }
+  },
   "execution": {
     "device": "auto",
     "devices": "auto",

@@ -60,6 +60,8 @@ def build_parser() -> argparse.ArgumentParser:
         choices=tuple(REGENERATION_SCOPES),
         help="invalidate only this scope and its downstream stages",
     )
+    run_parser.add_argument('--profile', default='full', help='named execution recipe')
+    run_parser.add_argument('--outputs', help='comma-separated requested recipe outputs')
     from .scene_cli import register_scene
 
     register_scene(subparsers)
@@ -67,4 +69,11 @@ def build_parser() -> argparse.ArgumentParser:
     query.add_argument('snapshot', type=Path)
     query.add_argument('queries', type=Path)
     query.add_argument('output', type=Path)
+    refine = subparsers.add_parser('refine', help='prepare a bounded review suggestion')
+    refine.add_argument('snapshot', type=Path)
+    refine.add_argument('object_id')
+    refine.add_argument('output', type=Path)
+    refine.add_argument('--policy', type=Path, default=Path('configs/refinement.json'))
+    refine.add_argument('--anchor')
+    refine.add_argument('--predicate')
     return parser
