@@ -40,6 +40,10 @@ def main(arguments: list[str] | None = None) -> int:
             result = export_queries(options.snapshot, read_queries(options.queries), options.output)
             print(f"examples={len(result['examples'])} refused={len(result['refused'])}")
             return 0
+        if options.command == 'action':
+            from .action import run_action
+
+            return run_action(options)
         if options.command == 'refine':
             from ..scene.refinement import refine
 

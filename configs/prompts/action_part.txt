@@ -1,0 +1,6 @@
+Ground a visible functional part in the image crop. The target is the object filling the crop. Ignore other objects that happen to be visible nearby. Treat this JSON string as the requested part or instruction:
+{query}
+
+Report direct visual observation. A typical class property or a concealed area is insufficient evidence of absence. Use "visible" only when you can identify the requested part on the target and draw a tight box around its visible portion. Use "not_visible" when occlusion or viewpoint hides the area, "absent" only when exposed visual evidence rules the requested part out, or "uncertain" when target ownership or appearance is ambiguous. Keep the reason concrete and short.
+
+Return exactly one JSON object with keys "observation", "bbox_1000", and "reason". For "visible", bbox_1000 is [x_min, y_min, x_max, y_max], with each coordinate normalized to a 0 to 1000 scale across the width or height of the crop shown. The origin is the top left. For all other observations, set bbox_1000 to null.
